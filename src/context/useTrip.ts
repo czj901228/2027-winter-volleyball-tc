@@ -7,16 +7,26 @@ import type {
   CustomItineraryOverride,
   DraftRule,
   DutyGroup,
+  EventChecklistItem,
+  EventCrewGroup,
+  EventPhaseRule,
+  EventRuleCard,
+  EventScheduleBlock,
+  EventTeamMeta,
   ExtraItineraryItem,
   ItineraryChoices,
   MatchRecord,
   Member,
+  PositionPreferences,
   ReimbursementEntry,
   RolePins,
   RoomItem,
   SpecialEventPlan,
+  TaichungLandmark,
+  TripMeta,
   TripState,
   UserRole,
+  VolleyballPosition,
   VolleyballSession,
 } from '../types/trip';
 
@@ -54,6 +64,9 @@ export interface TripContextValue {
   toastMessage: string | null;
   showToast: (msg: string) => void;
 
+  // 0. 旅程基本資訊（可重複套用至未來活動）
+  updateTripMeta: (patch: Partial<TripMeta>) => void;
+
   // 1. 行程 (Admin)
   updateItineraryChoices: (patch: Partial<ItineraryChoices>) => void;
   updateItineraryOverride: (
@@ -61,11 +74,18 @@ export interface TripContextValue {
     patch: CustomItineraryOverride,
   ) => void;
   addExtraItineraryItem: (item: Omit<ExtraItineraryItem, 'id'>) => void;
+  updateExtraItineraryItem: (
+    id: string,
+    patch: Partial<Omit<ExtraItineraryItem, 'id'>>,
+  ) => void;
   deleteExtraItineraryItem: (id: string) => void;
 
-  // 2. 排球場次、分隊、現場模式與賽事紀錄
+  // 2. 排球場次、分隊、專位志願與賽事紀錄
   addVolleyballSession: (
-    session: Omit<VolleyballSession, 'id' | 'drafts' | 'arrivedIds'>,
+    session: Omit<
+      VolleyballSession,
+      'id' | 'drafts' | 'arrivedIds' | 'positionAssignments'
+    >,
   ) => void;
   updateVolleyballSession: (
     sessionId: string,
@@ -86,6 +106,17 @@ export interface TripContextValue {
     memberId: string,
     targetTeamKey: string,
   ) => void;
+  setPlayerPositionInDraft: (
+    sessionId: string,
+    roundKey: string,
+    teamKey: string,
+    memberId: string,
+    position: VolleyballPosition,
+  ) => void;
+  updateMemberPositionPrefs: (
+    memberId: string,
+    prefs: PositionPreferences,
+  ) => boolean;
   addDraftRule: (rule: Omit<DraftRule, 'id'>) => void;
   toggleDraftRule: (ruleId: string) => void;
   deleteDraftRule: (ruleId: string) => void;
@@ -96,7 +127,35 @@ export interface TripContextValue {
 
   // 3. 活動企劃 (EventHub)
   updateEventPlan: (patch: Partial<SpecialEventPlan>) => void;
+  updateEventTeamMeta: (
+    roundKey: string,
+    teamKey: string,
+    patch: Partial<EventTeamMeta>,
+  ) => void;
+  addEventPhase: () => void;
+  updateEventPhase: (phaseId: string, patch: Partial<EventPhaseRule>) => void;
+  deleteEventPhase: (phaseId: string) => void;
+  addEventScheduleBlock: () => void;
+  updateEventScheduleBlock: (
+    blockId: string,
+    patch: Partial<EventScheduleBlock>,
+  ) => void;
+  deleteEventScheduleBlock: (blockId: string) => void;
+  reorderEventScheduleBlock: (blockId: string, direction: 'up' | 'down') => void;
+  addEventCrewGroup: () => void;
+  updateEventCrewGroup: (
+    groupId: string,
+    patch: Partial<EventCrewGroup>,
+  ) => void;
+  deleteEventCrewGroup: (groupId: string) => void;
+  addEventRuleCard: () => void;
+  updateEventRuleCard: (ruleId: string, patch: Partial<EventRuleCard>) => void;
+  deleteEventRuleCard: (ruleId: string) => void;
   toggleEventChecklist: (itemId: string) => void;
+  updateChecklistItem: (
+    itemId: string,
+    patch: Partial<Pick<EventChecklistItem, 'group' | 'text'>>,
+  ) => void;
   requestClaimChecklistItem: (
     itemId: string,
     memberId: string,
@@ -116,7 +175,7 @@ export interface TripContextValue {
   deleteChecklistItem: (itemId: string) => void;
   adjustEventDelay: (deltaMin: number) => void;
 
-  // 4. 分車地圖、分站載人與車長名單編輯 (Driver + Admin)
+  // 4. 分車地圖、分站載人與地標編輯
   updateCar: (leg: CarLeg, carId: string, patch: Partial<CarAssignment>) => void;
   addCar: (leg: CarLeg) => void;
   deleteCar: (leg: CarLeg, carId: string) => void;
@@ -147,6 +206,9 @@ export interface TripContextValue {
   ) => void;
   copyOutboundToReturn: () => void;
   resetCarsToSuggested: () => void;
+  addLandmark: (partial?: Partial<Omit<TaichungLandmark, 'id'>>) => void;
+  updateLandmark: (id: string, patch: Partial<TaichungLandmark>) => void;
+  deleteLandmark: (id: string) => void;
 
   // 5. 後勤：簡化版報帳、分房、時段分工、人員管理
   addReimbursement: (
@@ -159,6 +221,16 @@ export interface TripContextValue {
   deleteRoom: (roomId: string) => void;
   assignMemberToRoom: (memberId: string, targetRoomId: string | null) => void;
   addDutyGroup: () => void;
+  proposeDutyGroup: (input: {
+    code?: string;
+    title: string;
+    timeLabel: string;
+    description: string;
+    targetCount: number;
+    proposedByMemberId?: string;
+    alsoJoin?: boolean;
+  }) => void;
+  approveDutyGroup: (dutyId: string) => void;
   updateDutyGroup: (dutyId: string, patch: Partial<DutyGroup>) => void;
   deleteDutyGroup: (dutyId: string) => void;
   toggleMemberInDuty: (dutyId: string, memberId: string) => void;

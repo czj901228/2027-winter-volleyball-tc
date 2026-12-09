@@ -1,17 +1,44 @@
-import { createInitialTripState } from '../data/initialData';
+import { createInitialTripState, DEFAULT_POSITION_PREFS } from '../data/initialData';
 import type { MatchRecord, ReimbursementEntry, TripState } from '../types/trip';
+import { assignPositionsForDrafts } from '../utils/volleyballEngine';
 
 const STORAGE_KEY = 'vb_2027_winter_tc_v2';
 const THEME_KEY = 'vb_2027_theme';
 const WHOAMI_KEY = 'vb_2027_whoami';
 
-function migrateTripState(parsed: Partial<TripState>): TripState {
+export function migrateTripState(parsed: Partial<TripState>): TripState {
   const fallback = createInitialTripState();
   if (parsed.version !== 2) return fallback;
+
+  const migratedMembers = (
+    parsed.members?.length ? parsed.members : fallback.members
+  ).map((m) => ({
+    ...m,
+    positionPrefs:
+      m.positionPrefs ??
+      (DEFAULT_POSITION_PREFS[m.id]
+        ? { ...DEFAULT_POSITION_PREFS[m.id] }
+        : undefined),
+  }));
+
+  const rawLandmarks =
+    parsed.landmarks && parsed.landmarks.length > 0
+      ? parsed.landmarks
+      : fallback.landmarks;
+
+  const cleanedLandmarks = rawLandmarks.map((lm) =>
+    lm.highlightNote && /匯款後需回傳截圖|\b\d{12,16}\b/.test(lm.highlightNote)
+      ? { ...lm, highlightNote: undefined }
+      : lm,
+  );
 
   const base: TripState = {
     ...fallback,
     ...parsed,
+    tripMeta: {
+      ...fallback.tripMeta,
+      ...(parsed.tripMeta ?? {}),
+    },
     itineraryChoices: {
       ...fallback.itineraryChoices,
       ...(parsed.itineraryChoices ?? {}),
@@ -20,18 +47,42 @@ function migrateTripState(parsed: Partial<TripState>): TripState {
       ...fallback.rolePins,
       ...(parsed.rolePins ?? {}),
     },
-    members: parsed.members?.length ? parsed.members : fallback.members,
-    volleyballSessions: parsed.volleyballSessions?.length
-      ? parsed.volleyballSessions
-      : fallback.volleyballSessions,
+    members: migratedMembers,
+    volleyballSessions: (
+      parsed.volleyballSessions?.length
+        ? parsed.volleyballSessions
+        : fallback.volleyballSessions
+    ).map((s) => {
+      if (s.id === 's-d1-mens' && s.usePositionDraft === undefined) {
+        return {
+          ...s,
+          usePositionDraft: true,
+          positionAssignments:
+            s.positionAssignments ??
+            assignPositionsForDrafts(s.drafts, migratedMembers),
+        };
+      }
+      if (s.usePositionDraft && !s.positionAssignments) {
+        return {
+          ...s,
+          positionAssignments: assignPositionsForDrafts(
+            s.drafts,
+            migratedMembers,
+          ),
+        };
+      }
+      return s;
+    }),
     volleyballMatches: parsed.volleyballMatches ?? fallback.volleyballMatches,
     draftRules: parsed.draftRules ?? fallback.draftRules,
     eventPlan: parsed.eventPlan ?? fallback.eventPlan,
     carsByLeg: parsed.carsByLeg ?? fallback.carsByLeg,
+    landmarks: cleanedLandmarks,
     rooms: parsed.rooms ?? fallback.rooms,
     duties: (parsed.duties ?? fallback.duties).map((d) => ({
       ...d,
       pendingMemberIds: d.pendingMemberIds ?? [],
+      approvalStatus: d.approvalStatus ?? 'approved',
     })),
     reimbursements: parsed.reimbursements ?? fallback.reimbursements,
   };

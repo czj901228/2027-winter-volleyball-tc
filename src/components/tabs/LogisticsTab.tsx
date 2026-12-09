@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Camera,
   Check,
@@ -10,13 +10,20 @@ import {
   Lock,
   Plus,
   Receipt,
+  Target,
   Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { useTrip } from '../../context/useTrip';
-import type { Gender, ReimbursementCategory } from '../../types/trip';
+import type {
+  Gender,
+  PositionPreferences,
+  PositionRank,
+  ReimbursementCategory,
+  VolleyballPosition,
+} from '../../types/trip';
 import { compressReceiptImage } from '../../utils/imageCompressor';
 import {
   downloadReimbursementsCsv,
@@ -24,6 +31,11 @@ import {
   REIMBURSEMENT_CATEGORY_LABELS,
   summarizeReimbursements,
 } from '../../utils/reimbursementEngine';
+import {
+  formatPositionPrefsSummary,
+  validatePositionPreferences,
+  VOLLEYBALL_POSITIONS,
+} from '../../utils/volleyballEngine';
 
 type LogisticsSubTab = 'reimburse' | 'rooms_duties' | 'roster';
 
@@ -40,7 +52,8 @@ export function LogisticsTab() {
     updateRoom,
     deleteRoom,
     assignMemberToRoom,
-    addDutyGroup,
+    proposeDutyGroup,
+    approveDutyGroup,
     updateDutyGroup,
     deleteDutyGroup,
     toggleMemberInDuty,
@@ -50,12 +63,30 @@ export function LogisticsTab() {
     rejectDutySignup,
     addMember,
     updateMember,
+    updateMemberPositionPrefs,
     deleteMember,
     showToast,
   } = useTrip();
 
   const [subTab, setSubTab] = useState<LogisticsSubTab>('reimburse');
   const [dutyApplicantDraft, setDutyApplicantDraft] = useState<string>('');
+
+  // 提議／新增分工團隊表單
+  const [showProposeDutyForm, setShowProposeDutyForm] = useState(false);
+  const [newDutyForm, setNewDutyForm] = useState({
+    code: '',
+    title: '',
+    timeLabel: '',
+    targetCount: 3,
+    description: '',
+    alsoJoin: true,
+  });
+
+  // 專位志願快速編輯狀態
+  const [editingPosMemberId, setEditingPosMemberId] = useState<string | null>(
+    null,
+  );
+  const [posDraft, setPosDraft] = useState<PositionPreferences>({});
 
   // 簡化版報帳表單狀態（不在 useEffect 呼叫 setState，直接於 render 推導預設付款人）
   const [paidByDraft, setPaidByDraft] = useState<string>('');
@@ -67,6 +98,16 @@ export function LogisticsTab() {
   const [note, setNote] = useState<string>('');
   const [receiptDataUrl, setReceiptDataUrl] = useState<string>('');
   const [previewImage, setPreviewImage] = useState<string | null>(null);
+
+  // Escape 關閉收據預覽燈箱
+  useEffect(() => {
+    if (!previewImage) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPreviewImage(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [previewImage]);
 
   // 新增團員表單狀態
   const [showAddMember, setShowAddMember] = useState(false);
@@ -157,6 +198,53 @@ export function LogisticsTab() {
 
   const effectiveDutyApplicant =
     dutyApplicantDraft || whoAmIId || state.members[0]?.id || 'm01';
+
+  const handleProposeDutySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newDutyForm.title.trim()) return;
+    proposeDutyGroup({
+      code: newDutyForm.code.trim() || undefined,
+      title: newDutyForm.title.trim(),
+      timeLabel: newDutyForm.timeLabel.trim() || '彈性時段',
+      description: newDutyForm.description.trim() || '自由分工任務',
+      targetCount: Math.max(1, Math.min(20, newDutyForm.targetCount || 3)),
+      proposedByMemberId: effectiveDutyApplicant,
+      alsoJoin: newDutyForm.alsoJoin,
+    });
+    setNewDutyForm({
+      code: '',
+      title: '',
+      timeLabel: '',
+      targetCount: 3,
+      description: '',
+      alsoJoin: true,
+    });
+    setShowProposeDutyForm(false);
+  };
+
+  const openRosterPositionEditor = (memberId: string) => {
+    const m = memberMap.get(memberId);
+    if (!m) return;
+    setEditingPosMemberId(memberId);
+    setPosDraft({ ...(m.positionPrefs ?? {}) });
+  };
+
+  const setRosterPosRank = (
+    pos: VolleyballPosition,
+    rank: PositionRank | null,
+  ) => {
+    setPosDraft((prev) => {
+      const next = { ...prev };
+      if (rank === null) {
+        delete next[pos];
+      } else {
+        next[pos] = rank;
+      }
+      return next;
+    });
+  };
+
+  const posValidation = validatePositionPreferences(posDraft);
 
   // 尚未分房且需住宿之團員 & 每位團員目前所在房間對照表
   const memberRoomMap = new Map<string, string>();
@@ -720,27 +808,62 @@ export function LogisticsTab() {
                           <option value="F">女生房</option>
                           <option value="mixed">混宿房</option>
                         </select>
-                        <select
-                          aria-label={`${room.name} 床位上限`}
-                          className="apple-select tabular"
-                          style={{
-                            width: 'auto',
-                            fontSize: 11.5,
-                            padding: '2px 7px',
-                          }}
-                          value={room.capacity}
-                          onChange={(e) =>
-                            updateRoom(room.id, {
-                              capacity: Number(e.target.value) || 4,
-                            })
-                          }
-                        >
-                          {[2, 3, 4, 5, 6, 8].map((cap) => (
-                            <option key={cap} value={cap}>
-                              上限 {cap} 床
-                            </option>
-                          ))}
-                        </select>
+                        <div className="flex-row" style={{ gap: 3 }}>
+                          <button
+                            type="button"
+                            className="btn-apple btn-secondary btn-sm tabular"
+                            style={{ padding: '2px 7px' }}
+                            disabled={room.capacity <= 1}
+                            onClick={() =>
+                              updateRoom(room.id, {
+                                capacity: Math.max(1, room.capacity - 1),
+                              })
+                            }
+                            aria-label={`減少 ${room.name} 人數上限`}
+                          >
+                            −
+                          </button>
+                          <select
+                            aria-label={`${room.name} 床位上限`}
+                            className="apple-select tabular"
+                            style={{
+                              width: 'auto',
+                              fontSize: 11.5,
+                              padding: '2px 7px',
+                            }}
+                            value={room.capacity}
+                            onChange={(e) =>
+                              updateRoom(room.id, {
+                                capacity: Math.max(
+                                  1,
+                                  Math.min(16, Number(e.target.value) || 4),
+                                ),
+                              })
+                            }
+                          >
+                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(
+                              (cap) => (
+                                <option key={cap} value={cap}>
+                                  上限 {cap} 人
+                                </option>
+                              ),
+                            )}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn-apple btn-secondary btn-sm tabular"
+                            style={{ padding: '2px 7px' }}
+                            disabled={room.capacity >= 12}
+                            onClick={() =>
+                              updateRoom(room.id, {
+                                capacity: Math.min(12, room.capacity + 1),
+                              })
+                            }
+                            aria-label={`增加 ${room.name} 人數上限`}
+                          >
+                            +
+                          </button>
+                        </div>
                         <input
                           aria-label={`${room.name} 備註`}
                           className="apple-input"
@@ -862,9 +985,9 @@ export function LogisticsTab() {
                   size={16}
                   style={{ color: 'var(--apple-blue)' }}
                 />
-                <span>三日時段分工表（自由登記・管理員審核）</span>
+                <span>三日時段分工表（自由加入／提議新團隊・管理員審核）</span>
               </span>
-              <div className="flex-row">
+              <div className="flex-row" style={{ gap: 6 }}>
                 {!isAdmin && (
                   <div className="flex-row" style={{ gap: 6 }}>
                     <span className="muted" style={{ fontSize: 12 }}>
@@ -889,17 +1012,138 @@ export function LogisticsTab() {
                     </select>
                   </div>
                 )}
-                {isAdmin && (
-                  <button
-                    type="button"
-                    className="btn-apple btn-tinted btn-sm"
-                    onClick={addDutyGroup}
-                  >
-                    <Plus size={13} /> 新增工作組
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn-apple btn-tinted btn-sm"
+                  onClick={() => setShowProposeDutyForm((v) => !v)}
+                >
+                  <Plus size={13} />{' '}
+                  {isAdmin ? '新增分工團隊' : '提議新增分工團隊'}
+                </button>
               </div>
             </div>
+
+            {showProposeDutyForm && (
+              <form
+                onSubmit={handleProposeDutySubmit}
+                style={{
+                  marginBottom: 14,
+                  padding: 14,
+                  borderRadius: 12,
+                  background: 'var(--bg-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div className="flex-between">
+                  <strong style={{ fontSize: 13.5 }}>
+                    {isAdmin
+                      ? '新增分工團隊（管理員直接上架）'
+                      : '自由提議新增分工團隊（送出後由管理員審核上架）'}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-apple btn-secondary btn-sm"
+                    onClick={() => setShowProposeDutyForm(false)}
+                  >
+                    <X size={13} /> 收合
+                  </button>
+                </div>
+                <div className="grid-3">
+                  <div className="apple-field">
+                    <label className="apple-label">組別代號（選填）</label>
+                    <input
+                      className="apple-input"
+                      placeholder="例：H（留空自動編號）"
+                      value={newDutyForm.code}
+                      onChange={(e) =>
+                        setNewDutyForm({ ...newDutyForm, code: e.target.value })
+                      }
+                    />
+                  </div>
+                  <div className="apple-field">
+                    <label className="apple-label">分工團隊名稱</label>
+                    <input
+                      required
+                      className="apple-input"
+                      placeholder="例：D2 深夜宵夜採買組"
+                      value={newDutyForm.title}
+                      onChange={(e) =>
+                        setNewDutyForm({
+                          ...newDutyForm,
+                          title: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="apple-field">
+                    <label className="apple-label">負責時段</label>
+                    <input
+                      className="apple-input tabular"
+                      placeholder="例：1/23 23:30"
+                      value={newDutyForm.timeLabel}
+                      onChange={(e) =>
+                        setNewDutyForm({
+                          ...newDutyForm,
+                          timeLabel: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="grid-3">
+                  <div className="apple-field" style={{ gridColumn: 'span 2' }}>
+                    <label className="apple-label">分工內容說明</label>
+                    <input
+                      className="apple-input"
+                      placeholder="請簡述本組要協助的事項"
+                      value={newDutyForm.description}
+                      onChange={(e) =>
+                        setNewDutyForm({
+                          ...newDutyForm,
+                          description: e.target.value,
+                        })
+                      }
+                    />
+                  </div>
+                  <div className="apple-field">
+                    <label className="apple-label">預計人數</label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={20}
+                      className="apple-input tabular"
+                      value={newDutyForm.targetCount}
+                      onChange={(e) =>
+                        setNewDutyForm({
+                          ...newDutyForm,
+                          targetCount: Number(e.target.value) || 3,
+                        })
+                      }
+                    />
+                  </div>
+                </div>
+                <div className="flex-between">
+                  <label className="flex-row" style={{ fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={newDutyForm.alsoJoin}
+                      onChange={(e) =>
+                        setNewDutyForm({
+                          ...newDutyForm,
+                          alsoJoin: e.target.checked,
+                        })
+                      }
+                    />
+                    我同時報名加入此分工團隊
+                  </label>
+                  <button type="submit" className="btn-apple btn-primary btn-sm">
+                    {isAdmin ? '確認新增團隊' : '送出團隊提議（待審核）'}
+                  </button>
+                </div>
+              </form>
+            )}
 
             {isAdmin && pendingDutyCount > 0 && (
               <div
@@ -907,7 +1151,7 @@ export function LogisticsTab() {
                 style={{ marginBottom: 14, fontSize: 13 }}
               >
                 🔔 目前有 <strong>{pendingDutyCount}</strong>{' '}
-                筆團員分工登記申請待審核，請於下方各組點選「核准」或「婉拒」。
+                筆團員分工登記或新分工團隊提議待審核，請於下方各組點選「核准」或「婉拒」。
               </div>
             )}
 
@@ -916,12 +1160,13 @@ export function LogisticsTab() {
                 className="apple-callout callout-blue"
                 style={{ marginBottom: 14, fontSize: 12.5, padding: '9px 13px' }}
               >
-                💡 團員可自由點選任一組別的「登記加入」送出申請，待管理員審核通過後即正式排入該工作組。
+                💡 團員可自由點選現有組別的「登記加入」，或點上方「提議新增分工團隊」自行建立分工項目，皆由管理員審核通過後正式生效。
               </div>
             )}
 
             <div className="grid-2">
               {state.duties.map((duty) => {
+                const isPendingGroup = duty.approvalStatus === 'pending';
                 const pendingIds = duty.pendingMemberIds ?? [];
                 const alreadyInDuty = duty.memberIds.includes(
                   effectiveDutyApplicant,
@@ -929,25 +1174,48 @@ export function LogisticsTab() {
                 const alreadyPending = pendingIds.includes(
                   effectiveDutyApplicant,
                 );
+                const proposerName = duty.proposedByMemberId
+                  ? memberMap.get(duty.proposedByMemberId)?.name
+                  : undefined;
 
                 return (
                   <div
                     key={duty.id}
                     style={{
-                      background: 'var(--bg-subtle)',
+                      background: isPendingGroup
+                        ? 'var(--apple-orange-tint)'
+                        : 'var(--bg-subtle)',
                       borderRadius: 14,
                       padding: 14,
                       border:
-                        isAdmin && pendingIds.length > 0
+                        isPendingGroup || (isAdmin && pendingIds.length > 0)
                           ? '1px solid var(--apple-orange)'
                           : '0.5px solid var(--separator)',
                     }}
                   >
-                    <div className="flex-between" style={{ marginBottom: 6 }}>
-                      <div className="flex-row" style={{ gap: 6 }}>
-                        <span className="apple-badge badge-indigo">
-                          {duty.code} 組
-                        </span>
+                    <div className="flex-between" style={{ marginBottom: 6, gap: 6 }}>
+                      <div className="flex-row" style={{ gap: 6, flex: 1 }}>
+                        {isAdmin ? (
+                          <input
+                            aria-label="組別代號"
+                            className="apple-input"
+                            style={{
+                              width: 44,
+                              textAlign: 'center',
+                              fontWeight: 700,
+                              fontSize: 12,
+                              padding: '2px 4px',
+                            }}
+                            value={duty.code}
+                            onChange={(e) =>
+                              updateDutyGroup(duty.id, { code: e.target.value })
+                            }
+                          />
+                        ) : (
+                          <span className="apple-badge badge-indigo">
+                            {duty.code} 組
+                          </span>
+                        )}
                         {isAdmin ? (
                           <input
                             aria-label="工作組名稱"
@@ -956,6 +1224,7 @@ export function LogisticsTab() {
                               fontWeight: 700,
                               fontSize: 14,
                               padding: '2px 7px',
+                              flex: 1,
                             }}
                             value={duty.title}
                             onChange={(e) =>
@@ -971,18 +1240,68 @@ export function LogisticsTab() {
                         )}
                       </div>
                       <div className="flex-row" style={{ gap: 5 }}>
-                        <span className="apple-badge badge-neutral tabular">
-                          {duty.memberIds.length}/{duty.targetCount} 人
-                        </span>
-                        <span className="muted tabular" style={{ fontSize: 12 }}>
-                          {duty.timeLabel}
-                        </span>
+                        {isPendingGroup && (
+                          <span className="apple-badge badge-orange">
+                            ⏳ 新團隊待審
+                          </span>
+                        )}
+                        {isAdmin ? (
+                          <>
+                            <input
+                              aria-label="目標人數"
+                              type="number"
+                              min={1}
+                              max={20}
+                              className="apple-input tabular"
+                              style={{
+                                width: 52,
+                                fontSize: 11.5,
+                                padding: '2px 5px',
+                                textAlign: 'center',
+                              }}
+                              value={duty.targetCount}
+                              onChange={(e) =>
+                                updateDutyGroup(duty.id, {
+                                  targetCount: Math.max(
+                                    1,
+                                    Number(e.target.value) || 1,
+                                  ),
+                                })
+                              }
+                            />
+                            <input
+                              aria-label="負責時段"
+                              className="apple-input tabular"
+                              style={{
+                                width: 92,
+                                fontSize: 11.5,
+                                padding: '2px 6px',
+                              }}
+                              value={duty.timeLabel}
+                              onChange={(e) =>
+                                updateDutyGroup(duty.id, {
+                                  timeLabel: e.target.value,
+                                })
+                              }
+                            />
+                          </>
+                        ) : (
+                          <>
+                            <span className="apple-badge badge-neutral tabular">
+                              {duty.memberIds.length}/{duty.targetCount} 人
+                            </span>
+                            <span className="muted tabular" style={{ fontSize: 12 }}>
+                              {duty.timeLabel}
+                            </span>
+                          </>
+                        )}
                         {isAdmin && (
                           <button
                             type="button"
                             className="apple-icon-btn"
                             style={{ width: 26, height: 26 }}
                             onClick={() => deleteDutyGroup(duty.id)}
+                            title="刪除此工作組"
                           >
                             <Trash2 size={12} />
                           </button>
@@ -1012,83 +1331,136 @@ export function LogisticsTab() {
                         style={{ margin: '0 0 8px', fontSize: 12.5 }}
                       >
                         {duty.description}
+                        {proposerName ? ` · 提議人：${proposerName}` : ''}
                       </p>
                     )}
 
-                    {/* Approved members */}
-                    <div className="flex-row" style={{ gap: 6 }}>
-                      {duty.memberIds.map((mid) => {
-                        const m = memberMap.get(mid);
-                        if (!m) return null;
-                        return (
-                          <span
-                            key={mid}
-                            className={`apple-badge ${
-                              mid === whoAmIId ? 'badge-blue' : 'badge-neutral'
-                            }`}
-                          >
-                            {m.name}
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                style={{
-                                  border: 'none',
-                                  background: 'none',
-                                  cursor: 'pointer',
-                                  marginLeft: 4,
-                                  color: 'inherit',
-                                }}
-                                onClick={() => toggleMemberInDuty(duty.id, mid)}
-                              >
-                                ×
-                              </button>
-                            )}
-                          </span>
-                        );
-                      })}
-
-                      {isAdmin && (
-                        <select
-                          aria-label="直接指派組員"
-                          className="apple-select"
+                    {/* Pending whole-group proposal actions */}
+                    {isPendingGroup && (
+                      <div
+                        className="flex-between"
+                        style={{
+                          marginBottom: 8,
+                          paddingBottom: 8,
+                          borderBottom: '0.5px dashed var(--separator)',
+                          gap: 8,
+                        }}
+                      >
+                        <span
                           style={{
-                            width: 'auto',
                             fontSize: 12,
-                            padding: '2px 7px',
-                          }}
-                          value=""
-                          onChange={(e) => {
-                            if (e.target.value) {
-                              toggleMemberInDuty(duty.id, e.target.value);
-                            }
+                            color: 'var(--apple-orange-text)',
+                            fontWeight: 600,
                           }}
                         >
-                          <option value="">+ 直接指派…</option>
-                          {state.members
-                            .filter((m) => !duty.memberIds.includes(m.id))
-                            .map((m) => (
-                              <option key={m.id} value={m.id}>
-                                {m.name}
-                              </option>
-                            ))}
-                        </select>
-                      )}
+                          提議人：{proposerName ?? '團員'}（核准後自動啟用）
+                        </span>
+                        <div className="flex-row" style={{ gap: 6 }}>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              className="btn-apple btn-sm"
+                              style={{
+                                background: 'var(--apple-green)',
+                                color: '#fff',
+                              }}
+                              onClick={() => approveDutyGroup(duty.id)}
+                            >
+                              <Check size={12} /> 核准上架
+                            </button>
+                          )}
+                          {(isAdmin ||
+                            duty.proposedByMemberId === whoAmIId ||
+                            duty.proposedByMemberId ===
+                              effectiveDutyApplicant) && (
+                            <button
+                              type="button"
+                              className="btn-apple btn-danger-tinted btn-sm"
+                              onClick={() => deleteDutyGroup(duty.id)}
+                            >
+                              {isAdmin ? '退回刪除' : '撤回提議'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
 
-                      {!isAdmin && !alreadyInDuty && !alreadyPending && (
-                        <button
-                          type="button"
-                          className="btn-apple btn-tinted btn-sm"
-                          onClick={() =>
-                            requestJoinDuty(duty.id, effectiveDutyApplicant)
-                          }
-                        >
-                          <Hand size={12} /> 登記加入
-                        </button>
-                      )}
-                    </div>
+                    {/* Approved members */}
+                    {!isPendingGroup && (
+                      <div className="flex-row" style={{ gap: 6 }}>
+                        {duty.memberIds.map((mid) => {
+                          const m = memberMap.get(mid);
+                          if (!m) return null;
+                          return (
+                            <span
+                              key={mid}
+                              className={`apple-badge ${
+                                mid === whoAmIId ? 'badge-blue' : 'badge-neutral'
+                              }`}
+                            >
+                              {m.name}
+                              {isAdmin && (
+                                <button
+                                  type="button"
+                                  style={{
+                                    border: 'none',
+                                    background: 'none',
+                                    cursor: 'pointer',
+                                    marginLeft: 4,
+                                    color: 'inherit',
+                                  }}
+                                  onClick={() => toggleMemberInDuty(duty.id, mid)}
+                                >
+                                  ×
+                                </button>
+                              )}
+                            </span>
+                          );
+                        })}
+
+                        {isAdmin && (
+                          <select
+                            aria-label="直接指派組員"
+                            className="apple-select"
+                            style={{
+                              width: 'auto',
+                              fontSize: 12,
+                              padding: '2px 7px',
+                            }}
+                            value=""
+                            onChange={(e) => {
+                              if (e.target.value) {
+                                toggleMemberInDuty(duty.id, e.target.value);
+                              }
+                            }}
+                          >
+                            <option value="">+ 直接指派…</option>
+                            {state.members
+                              .filter((m) => !duty.memberIds.includes(m.id))
+                              .map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name}
+                                </option>
+                              ))}
+                          </select>
+                        )}
+
+                        {!isAdmin && !alreadyInDuty && !alreadyPending && (
+                          <button
+                            type="button"
+                            className="btn-apple btn-tinted btn-sm"
+                            onClick={() =>
+                              requestJoinDuty(duty.id, effectiveDutyApplicant)
+                            }
+                          >
+                            <Hand size={12} /> 登記加入
+                          </button>
+                        )}
+                      </div>
+                    )}
 
                     {/* Pending duty signups */}
-                    {pendingIds.length > 0 && (
+                    {!isPendingGroup && pendingIds.length > 0 && (
                       <div
                         style={{
                           marginTop: 10,
@@ -1192,7 +1564,7 @@ export function LogisticsTab() {
          3. 人員名單管理 (21 人)
          ========================================= */}
       {subTab === 'roster' && (
-        <section className="apple-card" aria-label="21人團員名單管理">
+        <section className="apple-card" aria-label="團員名單管理">
           <div className="apple-card-title">
             <span>
               全體團員名單（共 {state.members.length} 人：男{' '}
@@ -1210,6 +1582,116 @@ export function LogisticsTab() {
             )}
           </div>
 
+          {/* Inline Position Preference Editor Card */}
+          {editingPosMemberId && memberMap.get(editingPosMemberId) && (
+            <div
+              style={{
+                marginBottom: 14,
+                padding: 14,
+                borderRadius: 12,
+                background: 'var(--bg-subtle)',
+                border: '1px solid rgba(0, 122, 255, 0.25)',
+              }}
+            >
+              <div className="flex-between" style={{ marginBottom: 8 }}>
+                <div>
+                  <strong style={{ fontSize: 14 }}>
+                    🏐 編輯「{memberMap.get(editingPosMemberId)?.name}」排球專位志願序
+                  </strong>
+                  <span
+                    className={`apple-badge ${
+                      posValidation.valid ? 'badge-green' : 'badge-orange'
+                    }`}
+                    style={{ marginLeft: 8 }}
+                  >
+                    {posValidation.valid
+                      ? `✓ 已選 ${posValidation.count} 個專位`
+                      : `⚠️ ${posValidation.error}`}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-apple btn-secondary btn-sm"
+                  onClick={() => setEditingPosMemberId(null)}
+                >
+                  <X size={13} /> 收合
+                </button>
+              </div>
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))',
+                  gap: 8,
+                  marginBottom: 10,
+                }}
+              >
+                {VOLLEYBALL_POSITIONS.map((posInfo) => {
+                  const pos = posInfo.key;
+                  const curRank = posDraft[pos] ?? null;
+                  return (
+                    <div
+                      key={pos}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 10,
+                        background: 'var(--bg-elevated)',
+                        border: '0.5px solid var(--separator)',
+                      }}
+                    >
+                      <div
+                        className="flex-between"
+                        style={{ marginBottom: 6 }}
+                      >
+                        <strong style={{ fontSize: 13 }}>
+                          {posInfo.label} ({pos})
+                        </strong>
+                        <span className="muted" style={{ fontSize: 11.5 }}>
+                          {curRank ? `志願 ${curRank}` : '不打'}
+                        </span>
+                      </div>
+                      <div className="flex-row" style={{ gap: 4 }}>
+                        {([null, 1, 2, 3, 4] as Array<PositionRank | null>).map(
+                          (rk) => (
+                            <button
+                              key={rk === null ? 'none' : rk}
+                              type="button"
+                              className={`btn-apple btn-sm ${
+                                curRank === rk ? 'btn-primary' : 'btn-secondary'
+                              }`}
+                              style={{ padding: '3px 7px', fontSize: 11 }}
+                              onClick={() => setRosterPosRank(pos, rk)}
+                            >
+                              {rk === null ? '不打' : `志願${rk}`}
+                            </button>
+                          ),
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="flex-row" style={{ gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn-apple btn-primary btn-sm"
+                  disabled={!posValidation.valid}
+                  onClick={() => {
+                    if (
+                      updateMemberPositionPrefs(editingPosMemberId, posDraft)
+                    ) {
+                      setEditingPosMemberId(null);
+                    }
+                  }}
+                >
+                  <Check size={13} /> 儲存志願序
+                </button>
+                <span className="muted" style={{ fontSize: 12 }}>
+                  同一志願可複選多個位置，至少需選 2 個位置
+                </span>
+              </div>
+            </div>
+          )}
+
           {isAdmin && showAddMember && (
             <form
               onSubmit={handleCreateMember}
@@ -1221,6 +1703,16 @@ export function LogisticsTab() {
               }}
               className="page-stack"
             >
+              <div className="flex-between">
+                <strong style={{ fontSize: 13.5 }}>新增團員</strong>
+                <button
+                  type="button"
+                  className="btn-apple btn-secondary btn-sm"
+                  onClick={() => setShowAddMember(false)}
+                >
+                  <X size={13} /> 收合
+                </button>
+              </div>
               <div className="grid-3">
                 <div className="apple-field">
                   <label className="apple-label">姓名／暱稱</label>
@@ -1287,7 +1779,7 @@ export function LogisticsTab() {
                       })
                     }
                   />
-                  入住烈美館包棟
+                  入住包棟
                 </label>
                 <button type="submit" className="btn-apple btn-primary btn-sm">
                   確認新增成員
@@ -1304,6 +1796,7 @@ export function LogisticsTab() {
                   <th>姓名</th>
                   <th>性別</th>
                   <th>居住／上車區域</th>
+                  <th>排球專位志願</th>
                   <th>出車狀態</th>
                   <th>包棟住宿</th>
                   <th>分隊戰力權重</th>
@@ -1318,7 +1811,7 @@ export function LogisticsTab() {
                       {isAdmin ? (
                         <input
                           className="apple-input"
-                          style={{ padding: '3px 8px', width: 140 }}
+                          style={{ padding: '3px 8px', width: 130 }}
                           value={m.name}
                           onChange={(e) =>
                             updateMember(m.id, { name: e.target.value })
@@ -1329,19 +1822,40 @@ export function LogisticsTab() {
                       )}
                     </td>
                     <td>
-                      <span
-                        className={`apple-badge ${
-                          m.gender === 'F' ? 'badge-pink' : 'badge-blue'
-                        }`}
-                      >
-                        {m.gender === 'F' ? '女' : '男'}
-                      </span>
+                      {isAdmin ? (
+                        <select
+                          aria-label={`${m.name} 性別`}
+                          className="apple-select"
+                          style={{
+                            width: 'auto',
+                            padding: '2px 6px',
+                            fontSize: 12,
+                          }}
+                          value={m.gender}
+                          onChange={(e) =>
+                            updateMember(m.id, {
+                              gender: e.target.value as Gender,
+                            })
+                          }
+                        >
+                          <option value="M">男</option>
+                          <option value="F">女</option>
+                        </select>
+                      ) : (
+                        <span
+                          className={`apple-badge ${
+                            m.gender === 'F' ? 'badge-pink' : 'badge-blue'
+                          }`}
+                        >
+                          {m.gender === 'F' ? '女' : '男'}
+                        </span>
+                      )}
                     </td>
                     <td>
                       {isAdmin ? (
                         <input
                           className="apple-input"
-                          style={{ padding: '3px 8px', width: 130 }}
+                          style={{ padding: '3px 8px', width: 115 }}
                           value={m.pickupLabel}
                           onChange={(e) =>
                             updateMember(m.id, { pickupLabel: e.target.value })
@@ -1350,6 +1864,22 @@ export function LogisticsTab() {
                       ) : (
                         m.pickupLabel
                       )}
+                    </td>
+                    <td>
+                      <div className="flex-row" style={{ gap: 5 }}>
+                        <span style={{ fontSize: 12 }}>
+                          {formatPositionPrefsSummary(m.positionPrefs)}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-apple btn-secondary btn-sm"
+                          style={{ padding: '2px 7px', fontSize: 11 }}
+                          onClick={() => openRosterPositionEditor(m.id)}
+                          title={`設定 ${m.name} 的排球專位志願序`}
+                        >
+                          <Target size={11} /> 設定
+                        </button>
+                      </div>
                     </td>
                     <td>
                       {isAdmin ? (

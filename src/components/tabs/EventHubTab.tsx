@@ -1,5 +1,7 @@
 import { useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Check,
   CheckSquare,
   ChevronLeft,
@@ -15,8 +17,10 @@ import {
   Trash2,
   Trophy,
   Users,
+  X,
 } from 'lucide-react';
 import { useTrip } from '../../context/useTrip';
+import type { EventScheduleBlock } from '../../types/trip';
 import {
   deriveLeaderboardStats,
   estimateSessionSchedule,
@@ -47,7 +51,22 @@ export function EventHubTab() {
     setActiveTab,
     setFocusedSessionId,
     updateEventPlan,
+    updateEventTeamMeta,
+    addEventPhase,
+    updateEventPhase,
+    deleteEventPhase,
+    addEventScheduleBlock,
+    updateEventScheduleBlock,
+    deleteEventScheduleBlock,
+    reorderEventScheduleBlock,
+    addEventCrewGroup,
+    updateEventCrewGroup,
+    deleteEventCrewGroup,
+    addEventRuleCard,
+    updateEventRuleCard,
+    deleteEventRuleCard,
     toggleEventChecklist,
+    updateChecklistItem,
     requestClaimChecklistItem,
     cancelChecklistClaimRequest,
     approveChecklistClaim,
@@ -62,7 +81,7 @@ export function EventHubTab() {
 
   const [subTab, setSubTab] = useState<EventSubTab>('now');
   const [selectedRound, setSelectedRound] = useState<string>('R1');
-  const [showPlanEditor, setShowPlanEditor] = useState(false);
+  const [editMode, setEditMode] = useState(false);
 
   // Checklist claim & proposal form state
   const [checklistActorDraft, setChecklistActorDraft] = useState<string>('');
@@ -122,6 +141,7 @@ export function EventHubTab() {
   const nextSlot = slots[currentSlotIdx + 1] ?? null;
 
   const canControlLive = canRecordMatches || isAdmin;
+  const isEditing = isAdmin && editMode;
 
   const getCustomTeamName = (roundKey: string, teamKey: string) => {
     const custom = plan.teamMetaByRound[roundKey]?.[teamKey]?.customName;
@@ -186,7 +206,7 @@ export function EventHubTab() {
         <div>
           <div className="flex-row" style={{ gap: 8, marginBottom: 4 }}>
             <span className="apple-badge badge-orange">
-              🍻 D2 主題企劃戰情室
+              🍻 主題企劃戰情室
             </span>
             <span className="apple-badge badge-blue tabular">
               {plan.date} · {linkedSession.startTime}–{linkedSession.endTime}
@@ -213,25 +233,58 @@ export function EventHubTab() {
           {isAdmin && (
             <button
               type="button"
-              className="btn-apple btn-secondary"
-              onClick={() => setShowPlanEditor((v) => !v)}
+              className={`btn-apple ${
+                isEditing ? 'btn-primary' : 'btn-tinted'
+              }`}
+              onClick={() => setEditMode((v) => !v)}
             >
-              <Edit3 size={15} /> 編輯企劃標題
+              {isEditing ? (
+                <>
+                  <Check size={15} /> 完成企劃編輯
+                </>
+              ) : (
+                <>
+                  <Edit3 size={15} /> 開啟企劃編輯模式
+                </>
+              )}
             </button>
           )}
         </div>
       </div>
 
-      {/* Admin Quick Plan Header Editor */}
-      {isAdmin && showPlanEditor && (
-        <section className="apple-card apple-card-compact">
-          <div className="grid-2" style={{ marginBottom: 10 }}>
+      {/* Admin Full Plan Header Editor */}
+      {isEditing && (
+        <section
+          className="apple-card apple-card-compact"
+          style={{ border: '1px solid rgba(0, 122, 255, 0.3)' }}
+        >
+          <div className="flex-between" style={{ marginBottom: 10 }}>
+            <strong style={{ fontSize: 14, color: 'var(--apple-blue)' }}>
+              ✏️ 企劃編輯模式已開啟 — 下方所有分頁（酒隊主題、工作組、雙欄流程、階段酒規、場規、準備清單）皆可直接新增／編輯／刪除
+            </strong>
+            <button
+              type="button"
+              className="btn-apple btn-secondary btn-sm"
+              onClick={() => setEditMode(false)}
+            >
+              <X size={13} /> 收合編輯
+            </button>
+          </div>
+          <div className="grid-3" style={{ marginBottom: 10 }}>
             <div className="apple-field">
               <label className="apple-label">活動企劃主標題</label>
               <input
                 className="apple-input"
                 value={plan.title}
                 onChange={(e) => updateEventPlan({ title: e.target.value })}
+              />
+            </div>
+            <div className="apple-field">
+              <label className="apple-label">活動日期</label>
+              <input
+                className="apple-input tabular"
+                value={plan.date}
+                onChange={(e) => updateEventPlan({ date: e.target.value })}
               />
             </div>
             <div className="apple-field">
@@ -629,7 +682,7 @@ export function EventHubTab() {
               style={{ marginBottom: 14, alignItems: 'flex-start', gap: 10 }}
             >
               <strong style={{ fontSize: 16 }}>
-                各輪酒隊隊名與 7v7 名單（與排球分隊即時同步）
+                各輪酒隊隊名、主題與 7v7 名單（與排球分隊即時同步）
               </strong>
               <div
                 className="apple-segmented"
@@ -660,6 +713,9 @@ export function EventHubTab() {
                 };
                 const ids = linkedSession.drafts[selectedRound]?.[tk] ?? [];
                 const color = TEAM_COLORS[tk] ?? 'var(--apple-blue)';
+                const captainName = meta.captainId
+                  ? memberMap.get(meta.captainId)?.name
+                  : undefined;
 
                 return (
                   <div key={tk} className="vb-team-card">
@@ -674,28 +730,65 @@ export function EventHubTab() {
                       </div>
                       <div className="muted" style={{ fontSize: 12, marginTop: 2 }}>
                         隊伍酒規口號：{meta.theme}
+                        {captainName ? ` · 隊長：${captainName}` : ''}
                       </div>
                     </div>
 
-                    {canControlLive && (
-                      <input
-                        aria-label={`編輯 ${selectedRound} ${tk}隊名稱`}
-                        className="apple-input"
-                        style={{ fontSize: 12.5, padding: '5px 8px' }}
-                        value={meta.customName}
-                        onChange={(e) =>
-                          updateEventPlan({
-                            teamMetaByRound: {
-                              ...plan.teamMetaByRound,
-                              [selectedRound]: {
-                                ...(plan.teamMetaByRound[selectedRound] ?? {}),
-                                [tk]: { ...meta, customName: e.target.value },
-                              },
-                            },
-                          })
-                        }
-                        placeholder="自訂趣味酒隊名稱"
-                      />
+                    {(isEditing || canControlLive) && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
+                        }}
+                      >
+                        <input
+                          aria-label={`編輯 ${selectedRound} ${tk}隊名稱`}
+                          className="apple-input"
+                          style={{ fontSize: 12.5, padding: '5px 8px' }}
+                          value={meta.customName}
+                          onChange={(e) =>
+                            updateEventTeamMeta(selectedRound, tk, {
+                              customName: e.target.value,
+                            })
+                          }
+                          placeholder="自訂趣味酒隊名稱"
+                        />
+                        {isEditing && (
+                          <>
+                            <input
+                              aria-label={`編輯 ${selectedRound} ${tk}隊口號`}
+                              className="apple-input"
+                              style={{ fontSize: 12.5, padding: '5px 8px' }}
+                              value={meta.theme}
+                              onChange={(e) =>
+                                updateEventTeamMeta(selectedRound, tk, {
+                                  theme: e.target.value,
+                                })
+                              }
+                              placeholder="隊伍主題或酒規口號"
+                            />
+                            <select
+                              aria-label={`指定 ${selectedRound} ${tk}隊隊長`}
+                              className="apple-select"
+                              style={{ fontSize: 12, padding: '4px 8px' }}
+                              value={meta.captainId ?? ''}
+                              onChange={(e) =>
+                                updateEventTeamMeta(selectedRound, tk, {
+                                  captainId: e.target.value || null,
+                                })
+                              }
+                            >
+                              <option value="">隊長：未指定</option>
+                              {ids.map((id) => (
+                                <option key={id} value={id}>
+                                  隊長：{memberMap.get(id)?.name ?? id}
+                                </option>
+                              ))}
+                            </select>
+                          </>
+                        )}
+                      </div>
                     )}
 
                     <div className="flex-row" style={{ gap: 6 }}>
@@ -710,6 +803,7 @@ export function EventHubTab() {
                             }`}
                             style={{ padding: '4px 10px', fontSize: 12.5 }}
                           >
+                            {meta.captainId === id ? '👑 ' : ''}
                             {m.name}
                           </span>
                         );
@@ -725,8 +819,17 @@ export function EventHubTab() {
             <div className="apple-card-title">
               <span className="flex-row">
                 <Users size={16} style={{ color: 'var(--apple-blue)' }} />
-                <span>現場三大工作組編制</span>
+                <span>現場工作組編制（共 {plan.crewGroups.length} 組）</span>
               </span>
+              {isEditing && (
+                <button
+                  type="button"
+                  className="btn-apple btn-primary btn-sm"
+                  onClick={addEventCrewGroup}
+                >
+                  <Plus size={13} /> 新增工作組
+                </button>
+              )}
             </div>
 
             <div className="grid-3">
@@ -738,40 +841,220 @@ export function EventHubTab() {
                     borderRadius: 14,
                     padding: 15,
                     border: '0.5px solid var(--separator)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: 8,
                   }}
                 >
-                  <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 4 }}>
-                    {cg.icon} {cg.name}
-                  </div>
-                  <div className="muted" style={{ fontSize: 12.5, marginBottom: 8 }}>
-                    {cg.duty}
-                  </div>
-                  <div className="flex-row" style={{ gap: 5, marginBottom: 10 }}>
-                    {cg.leadIds.map((id) => (
-                      <span key={id} className="apple-badge badge-orange">
-                        組長：{memberMap.get(id)?.name ?? id}
-                      </span>
-                    ))}
-                    {cg.memberIds.map((id) => (
-                      <span key={id} className="apple-badge badge-blue">
-                        {memberMap.get(id)?.name ?? id}
-                      </span>
-                    ))}
-                  </div>
-                  <ul
-                    style={{
-                      margin: 0,
-                      paddingLeft: 18,
-                      fontSize: 12.5,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 4,
-                    }}
-                  >
-                    {cg.tasks.map((t, i) => (
-                      <li key={i}>{t}</li>
-                    ))}
-                  </ul>
+                  {isEditing ? (
+                    <>
+                      <div className="flex-between" style={{ gap: 6 }}>
+                        <div className="flex-row" style={{ gap: 6, flex: 1 }}>
+                          <input
+                            aria-label="工作組圖示"
+                            className="apple-input"
+                            style={{ width: 46, textAlign: 'center', padding: '4px' }}
+                            value={cg.icon}
+                            onChange={(e) =>
+                              updateEventCrewGroup(cg.id, {
+                                icon: e.target.value,
+                              })
+                            }
+                          />
+                          <input
+                            aria-label="工作組名稱"
+                            className="apple-input"
+                            style={{ fontWeight: 700, padding: '4px 8px' }}
+                            value={cg.name}
+                            onChange={(e) =>
+                              updateEventCrewGroup(cg.id, {
+                                name: e.target.value,
+                              })
+                            }
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="btn-apple btn-danger-tinted btn-sm"
+                          onClick={() => deleteEventCrewGroup(cg.id)}
+                          title="刪除此工作組"
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      </div>
+
+                      <input
+                        aria-label="工作組職責摘要"
+                        className="apple-input"
+                        style={{ fontSize: 12.5, padding: '5px 8px' }}
+                        value={cg.duty}
+                        onChange={(e) =>
+                          updateEventCrewGroup(cg.id, { duty: e.target.value })
+                        }
+                        placeholder="職責摘要"
+                      />
+
+                      <div className="apple-field">
+                        <span className="apple-label">組長</span>
+                        <div className="flex-row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                          {cg.leadIds.map((id) => (
+                            <span key={id} className="apple-badge badge-orange">
+                              {memberMap.get(id)?.name ?? id}
+                              <button
+                                type="button"
+                                style={{
+                                  border: 'none',
+                                  background: 'none',
+                                  cursor: 'pointer',
+                                  marginLeft: 4,
+                                  color: 'inherit',
+                                }}
+                                onClick={() =>
+                                  updateEventCrewGroup(cg.id, {
+                                    leadIds: cg.leadIds.filter((x) => x !== id),
+                                  })
+                                }
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                          <select
+                            aria-label="新增組長"
+                            className="apple-select"
+                            style={{ width: 'auto', fontSize: 11.5, padding: '2px 6px' }}
+                            value=""
+                            onChange={(e) => {
+                              if (
+                                e.target.value &&
+                                !cg.leadIds.includes(e.target.value)
+                              ) {
+                                updateEventCrewGroup(cg.id, {
+                                  leadIds: [...cg.leadIds, e.target.value],
+                                });
+                              }
+                            }}
+                          >
+                            <option value="">+ 組長…</option>
+                            {state.members
+                              .filter((m) => !cg.leadIds.includes(m.id))
+                              .map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="apple-field">
+                        <span className="apple-label">組員</span>
+                        <div className="flex-row" style={{ gap: 4, flexWrap: 'wrap' }}>
+                          {cg.memberIds.map((id) => (
+                            <span key={id} className="apple-badge badge-blue">
+                              {memberMap.get(id)?.name ?? id}
+                              <button
+                                type="button"
+                                style={{
+                                  border: 'none',
+                                  background: 'none',
+                                  cursor: 'pointer',
+                                  marginLeft: 4,
+                                  color: 'inherit',
+                                }}
+                                onClick={() =>
+                                  updateEventCrewGroup(cg.id, {
+                                    memberIds: cg.memberIds.filter(
+                                      (x) => x !== id,
+                                    ),
+                                  })
+                                }
+                              >
+                                ×
+                              </button>
+                            </span>
+                          ))}
+                          <select
+                            aria-label="新增組員"
+                            className="apple-select"
+                            style={{ width: 'auto', fontSize: 11.5, padding: '2px 6px' }}
+                            value=""
+                            onChange={(e) => {
+                              if (
+                                e.target.value &&
+                                !cg.memberIds.includes(e.target.value)
+                              ) {
+                                updateEventCrewGroup(cg.id, {
+                                  memberIds: [...cg.memberIds, e.target.value],
+                                });
+                              }
+                            }}
+                          >
+                            <option value="">+ 組員…</option>
+                            {state.members
+                              .filter((m) => !cg.memberIds.includes(m.id))
+                              .map((m) => (
+                                <option key={m.id} value={m.id}>
+                                  {m.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="apple-field">
+                        <span className="apple-label">任務清單（每行一項）</span>
+                        <textarea
+                          className="apple-input"
+                          rows={4}
+                          style={{ fontSize: 12, lineHeight: 1.45 }}
+                          value={cg.tasks.join('\n')}
+                          onChange={(e) =>
+                            updateEventCrewGroup(cg.id, {
+                              tasks: e.target.value.split('\n'),
+                            })
+                          }
+                        />
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div style={{ fontSize: 16, fontWeight: 700 }}>
+                        {cg.icon} {cg.name}
+                      </div>
+                      <div className="muted" style={{ fontSize: 12.5 }}>
+                        {cg.duty}
+                      </div>
+                      <div className="flex-row" style={{ gap: 5 }}>
+                        {cg.leadIds.map((id) => (
+                          <span key={id} className="apple-badge badge-orange">
+                            組長：{memberMap.get(id)?.name ?? id}
+                          </span>
+                        ))}
+                        {cg.memberIds.map((id) => (
+                          <span key={id} className="apple-badge badge-blue">
+                            {memberMap.get(id)?.name ?? id}
+                          </span>
+                        ))}
+                      </div>
+                      <ul
+                        style={{
+                          margin: 0,
+                          paddingLeft: 18,
+                          fontSize: 12.5,
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 4,
+                        }}
+                      >
+                        {cg.tasks
+                          .filter((t) => t.trim())
+                          .map((t, i) => (
+                            <li key={i}>{t}</li>
+                          ))}
+                      </ul>
+                    </>
+                  )}
                 </div>
               ))}
             </div>
@@ -781,97 +1064,408 @@ export function EventHubTab() {
 
       {/* 4. EvSchedule — Dual Column Activity vs Crew Flow */}
       {subTab === 'schedule' && (
-        <section className="apple-list" aria-label="雙欄活動與場務流程表">
-          <div
-            className="ev-dual-grid"
-            style={{
-              background: 'var(--bg-subtle)',
-              fontWeight: 700,
-              fontSize: 12.5,
-              color: 'var(--text-secondary)',
-            }}
-          >
-            <div>時間（含延誤校正）</div>
-            <div>🎉 球場活動主流程</div>
-            <div>🛠️ 工作組執勤重點</div>
-          </div>
-          {plan.schedule.map((blk) => (
-            <div key={blk.id} className="ev-dual-grid">
-              <div className="tabular" style={{ fontWeight: 700, fontSize: 13.5 }}>
-                <Clock
-                  size={12}
-                  style={{ verticalAlign: '-1px', marginRight: 4 }}
-                />
-                {shiftClock(blk.time)}
-                {blk.end ? ` – ${shiftClock(blk.end)}` : ''}
-              </div>
-              <div>
-                <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}>
-                  {blk.title}
-                </div>
-                <ul
-                  className="muted"
-                  style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}
-                >
-                  {blk.activityItems.map((it, idx) => (
-                    <li key={idx}>{it}</li>
-                  ))}
-                </ul>
-              </div>
-              <div
-                style={{
-                  background: 'var(--bg-subtle)',
-                  padding: '9px 12px',
-                  borderRadius: 10,
-                  fontSize: 12.5,
-                }}
+        <div className="page-stack" style={{ gap: 12 }}>
+          {isEditing && (
+            <div className="flex-between">
+              <span className="muted" style={{ fontSize: 12.5 }}>
+                可直接修改每個時段的時間、標題、活動項目與工作組執勤（每行一項）
+              </span>
+              <button
+                type="button"
+                className="btn-apple btn-primary btn-sm"
+                onClick={addEventScheduleBlock}
               >
-                <ul style={{ margin: 0, paddingLeft: 16 }}>
-                  {blk.crewItems.map((it, idx) => (
-                    <li key={idx} style={{ marginBottom: 3 }}>
-                      {it}
-                    </li>
-                  ))}
-                </ul>
-              </div>
+                <Plus size={13} /> 新增流程時段
+              </button>
             </div>
-          ))}
-        </section>
+          )}
+
+          <section className="apple-list" aria-label="雙欄活動與場務流程表">
+            <div
+              className="ev-dual-grid"
+              style={{
+                background: 'var(--bg-subtle)',
+                fontWeight: 700,
+                fontSize: 12.5,
+                color: 'var(--text-secondary)',
+              }}
+            >
+              <div>時間（含延誤校正）</div>
+              <div>🎉 球場活動主流程</div>
+              <div>🛠️ 工作組執勤重點</div>
+            </div>
+            {plan.schedule.map((blk, blkIdx) => (
+              <div key={blk.id} className="ev-dual-grid">
+                {isEditing ? (
+                  <>
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <div className="flex-row" style={{ gap: 4 }}>
+                        <input
+                          aria-label="開始時間"
+                          className="apple-input tabular"
+                          style={{ width: 72, padding: '4px 6px', fontSize: 12 }}
+                          value={blk.time}
+                          onChange={(e) =>
+                            updateEventScheduleBlock(blk.id, {
+                              time: e.target.value,
+                            })
+                          }
+                          placeholder="15:30"
+                        />
+                        <span>–</span>
+                        <input
+                          aria-label="結束時間"
+                          className="apple-input tabular"
+                          style={{ width: 72, padding: '4px 6px', fontSize: 12 }}
+                          value={blk.end ?? ''}
+                          onChange={(e) =>
+                            updateEventScheduleBlock(blk.id, {
+                              end: e.target.value,
+                            })
+                          }
+                          placeholder="16:00"
+                        />
+                      </div>
+                      <select
+                        aria-label="時段類型"
+                        className="apple-select"
+                        style={{ fontSize: 11.5, padding: '3px 6px' }}
+                        value={blk.kind}
+                        onChange={(e) =>
+                          updateEventScheduleBlock(blk.id, {
+                            kind: e.target.value as EventScheduleBlock['kind'],
+                          })
+                        }
+                      >
+                        <option value="prep">前置進場 (prep)</option>
+                        <option value="game">正式比賽 (game)</option>
+                        <option value="break">中場休息 (break)</option>
+                        <option value="cleanup">收尾場復 (cleanup)</option>
+                      </select>
+                      <div className="flex-row" style={{ gap: 4 }}>
+                        <button
+                          type="button"
+                          className="btn-apple btn-secondary btn-sm"
+                          disabled={blkIdx === 0}
+                          onClick={() => reorderEventScheduleBlock(blk.id, 'up')}
+                          title="上移"
+                        >
+                          <ArrowUp size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-apple btn-secondary btn-sm"
+                          disabled={blkIdx === plan.schedule.length - 1}
+                          onClick={() =>
+                            reorderEventScheduleBlock(blk.id, 'down')
+                          }
+                          title="下移"
+                        >
+                          <ArrowDown size={11} />
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-apple btn-danger-tinted btn-sm"
+                          onClick={() => deleteEventScheduleBlock(blk.id)}
+                          title="刪除此時段"
+                        >
+                          <Trash2 size={11} />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div
+                      style={{
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: 6,
+                      }}
+                    >
+                      <input
+                        aria-label="時段標題"
+                        className="apple-input"
+                        style={{ fontWeight: 700, padding: '5px 8px' }}
+                        value={blk.title}
+                        onChange={(e) =>
+                          updateEventScheduleBlock(blk.id, {
+                            title: e.target.value,
+                          })
+                        }
+                        placeholder="流程標題"
+                      />
+                      <textarea
+                        aria-label="活動項目"
+                        className="apple-input"
+                        rows={3}
+                        style={{ fontSize: 12, lineHeight: 1.45 }}
+                        value={blk.activityItems.join('\n')}
+                        onChange={(e) =>
+                          updateEventScheduleBlock(blk.id, {
+                            activityItems: e.target.value.split('\n'),
+                          })
+                        }
+                        placeholder="活動細項（每行一項）"
+                      />
+                    </div>
+
+                    <div>
+                      <textarea
+                        aria-label="工作組執勤項目"
+                        className="apple-input"
+                        rows={4}
+                        style={{ fontSize: 12, lineHeight: 1.45 }}
+                        value={blk.crewItems.join('\n')}
+                        onChange={(e) =>
+                          updateEventScheduleBlock(blk.id, {
+                            crewItems: e.target.value.split('\n'),
+                          })
+                        }
+                        placeholder="工作組執勤重點（每行一項）"
+                      />
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div
+                      className="tabular"
+                      style={{ fontWeight: 700, fontSize: 13.5 }}
+                    >
+                      <Clock
+                        size={12}
+                        style={{ verticalAlign: '-1px', marginRight: 4 }}
+                      />
+                      {shiftClock(blk.time)}
+                      {blk.end ? ` – ${shiftClock(blk.end)}` : ''}
+                    </div>
+                    <div>
+                      <div
+                        style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 4 }}
+                      >
+                        {blk.title}
+                      </div>
+                      <ul
+                        className="muted"
+                        style={{ margin: 0, paddingLeft: 18, fontSize: 13 }}
+                      >
+                        {blk.activityItems
+                          .filter((it) => it.trim())
+                          .map((it, idx) => (
+                            <li key={idx}>{it}</li>
+                          ))}
+                      </ul>
+                    </div>
+                    <div
+                      style={{
+                        background: 'var(--bg-subtle)',
+                        padding: '9px 12px',
+                        borderRadius: 10,
+                        fontSize: 12.5,
+                      }}
+                    >
+                      <ul style={{ margin: 0, paddingLeft: 16 }}>
+                        {blk.crewItems
+                          .filter((it) => it.trim())
+                          .map((it, idx) => (
+                            <li key={idx} style={{ marginBottom: 3 }}>
+                              {it}
+                            </li>
+                          ))}
+                      </ul>
+                    </div>
+                  </>
+                )}
+              </div>
+            ))}
+          </section>
+        </div>
       )}
 
       {/* 5. EvRules — Phase Alcohol Rules & Venue Rules */}
       {subTab === 'rules' && (
         <div className="page-stack" style={{ gap: 16 }}>
+          {isEditing && (
+            <div className="flex-between">
+              <strong style={{ fontSize: 14 }}>階段酒規卡片</strong>
+              <button
+                type="button"
+                className="btn-apple btn-primary btn-sm"
+                onClick={addEventPhase}
+              >
+                <Plus size={13} /> 新增階段酒規
+              </button>
+            </div>
+          )}
           <div className="grid-2">
             {plan.phases.map((ph) => (
               <div key={ph.id} className="apple-card apple-card-compact">
-                <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>
-                  {ph.icon} {ph.name}
-                </div>
-                <div className="apple-badge badge-blue" style={{ marginBottom: 8 }}>
-                  計分：{ph.scoring}
-                </div>
-                <div style={{ fontSize: 13.5, marginBottom: 6 }}>
-                  <strong>失誤微醺規則：</strong>
-                  {ph.faultRule}
-                </div>
-                <div style={{ fontSize: 13.5 }}>
-                  <strong>單場落敗懲罰：</strong>
-                  {ph.loserPenalty}
-                </div>
+                {isEditing ? (
+                  <div className="page-stack" style={{ gap: 8 }}>
+                    <div className="flex-between" style={{ gap: 6 }}>
+                      <div className="flex-row" style={{ gap: 6, flex: 1 }}>
+                        <input
+                          aria-label="階段圖示"
+                          className="apple-input"
+                          style={{ width: 46, textAlign: 'center', padding: '4px' }}
+                          value={ph.icon}
+                          onChange={(e) =>
+                            updateEventPhase(ph.id, { icon: e.target.value })
+                          }
+                        />
+                        <input
+                          aria-label="階段名稱"
+                          className="apple-input"
+                          style={{ fontWeight: 700, padding: '4px 8px' }}
+                          value={ph.name}
+                          onChange={(e) =>
+                            updateEventPhase(ph.id, { name: e.target.value })
+                          }
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-apple btn-danger-tinted btn-sm"
+                        onClick={() => deleteEventPhase(ph.id)}
+                        title="刪除此階段"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                    <input
+                      aria-label="計分方式"
+                      className="apple-input"
+                      style={{ fontSize: 12.5 }}
+                      value={ph.scoring}
+                      onChange={(e) =>
+                        updateEventPhase(ph.id, { scoring: e.target.value })
+                      }
+                      placeholder="計分規則"
+                    />
+                    <textarea
+                      aria-label="失誤微醺規則"
+                      className="apple-input"
+                      rows={2}
+                      style={{ fontSize: 12.5 }}
+                      value={ph.faultRule}
+                      onChange={(e) =>
+                        updateEventPhase(ph.id, { faultRule: e.target.value })
+                      }
+                      placeholder="失誤微醺規則"
+                    />
+                    <textarea
+                      aria-label="單場落敗懲罰"
+                      className="apple-input"
+                      rows={2}
+                      style={{ fontSize: 12.5 }}
+                      value={ph.loserPenalty}
+                      onChange={(e) =>
+                        updateEventPhase(ph.id, {
+                          loserPenalty: e.target.value,
+                        })
+                      }
+                      placeholder="單場落敗懲罰"
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div style={{ fontSize: 16, fontWeight: 700, marginBottom: 6 }}>
+                      {ph.icon} {ph.name}
+                    </div>
+                    <div
+                      className="apple-badge badge-blue"
+                      style={{ marginBottom: 8 }}
+                    >
+                      計分：{ph.scoring}
+                    </div>
+                    <div style={{ fontSize: 13.5, marginBottom: 6 }}>
+                      <strong>失誤微醺規則：</strong>
+                      {ph.faultRule}
+                    </div>
+                    <div style={{ fontSize: 13.5 }}>
+                      <strong>單場落敗懲罰：</strong>
+                      {ph.loserPenalty}
+                    </div>
+                  </>
+                )}
               </div>
             ))}
           </div>
 
+          {isEditing && (
+            <div className="flex-between">
+              <strong style={{ fontSize: 14 }}>場館與安全規則卡片</strong>
+              <button
+                type="button"
+                className="btn-apple btn-primary btn-sm"
+                onClick={addEventRuleCard}
+              >
+                <Plus size={13} /> 新增規則卡片
+              </button>
+            </div>
+          )}
           <div className="grid-3">
             {plan.rules.map((rc) => (
               <div key={rc.id} className="apple-card apple-card-compact">
-                <div style={{ fontSize: 15.5, fontWeight: 700, marginBottom: 6 }}>
-                  {rc.icon} {rc.title}
-                </div>
-                <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
-                  {rc.text}
-                </p>
+                {isEditing ? (
+                  <div className="page-stack" style={{ gap: 8 }}>
+                    <div className="flex-between" style={{ gap: 6 }}>
+                      <div className="flex-row" style={{ gap: 6, flex: 1 }}>
+                        <input
+                          aria-label="規則圖示"
+                          className="apple-input"
+                          style={{ width: 46, textAlign: 'center', padding: '4px' }}
+                          value={rc.icon}
+                          onChange={(e) =>
+                            updateEventRuleCard(rc.id, { icon: e.target.value })
+                          }
+                        />
+                        <input
+                          aria-label="規則標題"
+                          className="apple-input"
+                          style={{ fontWeight: 700, padding: '4px 8px' }}
+                          value={rc.title}
+                          onChange={(e) =>
+                            updateEventRuleCard(rc.id, { title: e.target.value })
+                          }
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        className="btn-apple btn-danger-tinted btn-sm"
+                        onClick={() => deleteEventRuleCard(rc.id)}
+                        title="刪除此規則卡"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                    <textarea
+                      aria-label="規則內文"
+                      className="apple-input"
+                      rows={3}
+                      style={{ fontSize: 12.5 }}
+                      value={rc.text}
+                      onChange={(e) =>
+                        updateEventRuleCard(rc.id, { text: e.target.value })
+                      }
+                    />
+                  </div>
+                ) : (
+                  <>
+                    <div
+                      style={{ fontSize: 15.5, fontWeight: 700, marginBottom: 6 }}
+                    >
+                      {rc.icon} {rc.title}
+                    </div>
+                    <p className="muted" style={{ margin: 0, fontSize: 13.5 }}>
+                      {rc.text}
+                    </p>
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -1042,7 +1636,7 @@ export function EventHubTab() {
                     }}
                   >
                     <div className="flex-between" style={{ gap: 10 }}>
-                      <div className="flex-row" style={{ gap: 10 }}>
+                      <div className="flex-row" style={{ gap: 10, flex: 1 }}>
                         {isAdmin && !isPendingItem ? (
                           <button
                             type="button"
@@ -1074,23 +1668,50 @@ export function EventHubTab() {
                           <Square size={19} className="muted" />
                         )}
 
-                        <div>
-                          <div
-                            style={{
-                              fontWeight: 600,
-                              fontSize: 14,
-                              textDecoration: item.done
-                                ? 'line-through'
-                                : 'none',
-                            }}
-                          >
-                            {item.text}
+                        {isEditing && !isPendingItem ? (
+                          <div className="grid-2" style={{ flex: 1, gap: 6 }}>
+                            <input
+                              aria-label="裝備名稱"
+                              className="apple-input"
+                              style={{ fontSize: 13, padding: '4px 8px' }}
+                              value={item.text}
+                              onChange={(e) =>
+                                updateChecklistItem(item.id, {
+                                  text: e.target.value,
+                                })
+                              }
+                            />
+                            <input
+                              aria-label="裝備分類"
+                              className="apple-input"
+                              style={{ fontSize: 12, padding: '4px 8px' }}
+                              value={item.group}
+                              onChange={(e) =>
+                                updateChecklistItem(item.id, {
+                                  group: e.target.value,
+                                })
+                              }
+                            />
                           </div>
-                          <div className="muted" style={{ fontSize: 12 }}>
-                            分類：{item.group}
-                            {proposerName ? ` · 提議人：${proposerName}` : ''}
+                        ) : (
+                          <div>
+                            <div
+                              style={{
+                                fontWeight: 600,
+                                fontSize: 14,
+                                textDecoration: item.done
+                                  ? 'line-through'
+                                  : 'none',
+                              }}
+                            >
+                              {item.text}
+                            </div>
+                            <div className="muted" style={{ fontSize: 12 }}>
+                              分類：{item.group}
+                              {proposerName ? ` · 提議人：${proposerName}` : ''}
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
 
                       <div className="flex-row" style={{ gap: 6, flexShrink: 0 }}>

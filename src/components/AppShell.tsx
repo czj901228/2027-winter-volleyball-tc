@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   Calendar,
@@ -83,25 +83,25 @@ const ROLE_META: Record<
   user: {
     label: '切換身分',
     pillClass: '',
-    desc: '唯讀檢視行程、個人乘車時間與排球分隊；可直接登記代墊報帳，並自由登記分工或認領／新增準備裝備（經管理員審核後生效）',
+    desc: '唯讀檢視行程、個人乘車時間與排球分隊；可直接登記代墊報帳、填寫個人排球專位志願序，並自由申請加入／提議分工或認領／新增準備裝備（經管理員審核後生效）',
     icon: <UserCheck size={14} />,
   },
   driver: {
     label: '車長模式',
     pillClass: 'driver-unlocked',
-    desc: '可設定各車分站載人地點、緩衝時間、回推集合時間，並調整分車名單',
+    desc: '可設定各車出發地／目的地／分站載人地點（支援地圖點擊選點）、緩衝時間與分車名單',
     icon: <Car size={14} />,
   },
   recorder: {
     label: '紀錄員模式',
     pillClass: 'recorder-unlocked',
-    desc: '可操作「📺 現場模式」點名報到、全螢幕翻分板登錄比分與活動企劃控場（排球分隊重抽與賽制調整僅限管理員）',
+    desc: '可操作「📺 現場模式」全螢幕翻分板登錄比分與活動企劃控場（排球分隊重抽與賽制調整僅限管理員）',
     icon: <ClipboardEdit size={14} />,
   },
   admin: {
     label: '管理員模式',
     pillClass: 'admin-unlocked',
-    desc: '完整權限：排球賽制與重分、審核分工與準備清單認領、管理烈美館分房、編輯行程、核對財務報帳與雲端同步',
+    desc: '完整權限：排球賽制與重分、編輯活動企劃與地標、審核分工與準備清單、管理分房、編輯行程、核對財務報帳與雲端同步',
     icon: <ShieldCheck size={14} />,
   },
 };
@@ -126,6 +126,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     switchRole,
     toastMessage,
     showToast,
+    updateTripMeta,
     updateRolePins,
     setGasWebAppUrl,
     pullFromGas,
@@ -143,6 +144,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showLineModal, setShowLineModal] = useState(false);
+  const [tripTitleDraft, setTripTitleDraft] = useState(state.tripMeta.title);
+  const [tripSubtitleDraft, setTripSubtitleDraft] = useState(
+    state.tripMeta.subtitle,
+  );
+  const [tripDateRangeDraft, setTripDateRangeDraft] = useState(
+    state.tripMeta.dateRange,
+  );
   const [gasUrlDraft, setGasUrlDraft] = useState(state.gasWebAppUrl);
   const [adminPinDraft, setAdminPinDraft] = useState(state.rolePins.adminPin);
   const [driverPinDraft, setDriverPinDraft] = useState(
@@ -153,9 +161,28 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   );
   const [showGasCode, setShowGasCode] = useState(false);
 
+  // Escape 鍵關閉目前開啟的彈窗
+  useEffect(() => {
+    if (!showRoleModal && !showLineModal && !showSettingsModal) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowRoleModal(false);
+        setShowLineModal(false);
+        setShowSettingsModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showLineModal, showRoleModal, showSettingsModal]);
+
   const lineSummaryText = useMemo(() => {
     const memberMap = new Map(state.members.map((m) => [m.id, m.name]));
     const reimb = summarizeReimbursements(state.members, state.reimbursements);
+
+    const sessionLines = state.volleyballSessions.map(
+      (s) =>
+        `  • ${s.dayLabel} ${s.startTime}–${s.endTime} ${s.venue}（${s.title} · ${s.roundsCount}輪）`,
+    );
 
     const carLines = state.carsByLeg.outbound.map((car) => {
       const driver = car.driverId
@@ -169,20 +196,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           .join('、');
         return `${st.arrivalClock} ${st.label}(${names || '待排'})`;
       });
-      return `• ${car.name}｜車長 ${driver} (${sched.driverDepartureClock} 發車) ➔ ${stopParts.join(' ➔ ')} ➔ ${sched.destinationArrivalClock} 抵球館`;
+      return `• ${car.name}｜車長 ${driver} (${sched.driverDepartureClock} 發車) ➔ ${stopParts.join(' ➔ ')} ➔ ${sched.destinationArrivalClock} 抵${car.destinationLabel}`;
     });
 
     return [
-      '🏐 【2027 冬季台中排球包棟之旅 行程與分站乘車公告】',
-      '📅 日期：2027/01/22 (五) – 01/24 (日)',
-      '🏠 住宿：烈美館民宿（台中逢甲包棟）',
+      `🏐 【${state.tripMeta.title} 行程與分站乘車公告】`,
+      `📅 日期：${state.tripMeta.dateRange}`,
+      `📍 摘要：${state.tripMeta.subtitle}`,
       '🏟️ 排球場次：',
-      '  • D1 11:30–15:00 諾亞西屯館（男網專場）',
-      '  • D1 15:00–18:00 諾亞西屯館（混排交流場）',
-      '  • D2 15:30–00:30 VolleyZone（瘋狂 9hr 酒精排球 21人制三隊輪打）',
-      '  • D3 12:00–15:00 諾亞西屯館（混排收尾戰）',
+      ...sessionLines,
       '',
-      '🚗 【1/22 去程分車與各站預估上車時間】',
+      '🚗 【去程分車與各站預估上車時間】',
       ...carLines,
       '',
       `🧾 目前已登記團隊預支報帳總額：${formatCurrency(reimb.totalAmount)}（有代墊公費者請直接至網頁「後勤 > 團隊報帳」登記）`,
@@ -262,9 +286,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </svg>
             </div>
             <div className="brand-titles">
-              <h1>2027 冬季台中排球包棟</h1>
+              <h1>{state.tripMeta.title}</h1>
               <div className="brand-subtitle tabular">
-                01.22 – 01.24 · 烈美館 × 諾亞西屯 × VolleyZone
+                {state.tripMeta.subtitle}
               </div>
             </div>
           </div>
@@ -390,13 +414,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 type="button"
                 className="apple-icon-btn"
                 onClick={() => {
+                  setTripTitleDraft(state.tripMeta.title);
+                  setTripSubtitleDraft(state.tripMeta.subtitle);
+                  setTripDateRangeDraft(state.tripMeta.dateRange);
                   setGasUrlDraft(state.gasWebAppUrl);
                   setAdminPinDraft(state.rolePins.adminPin);
                   setDriverPinDraft(state.rolePins.driverPin);
                   setRecorderPinDraft(state.rolePins.recorderPin);
                   setShowSettingsModal(true);
                 }}
-                title="系統密碼與 GAS 雲端設定"
+                title="活動資訊、系統密碼與 GAS 雲端設定"
                 aria-label="開啟系統設定"
               >
                 <Settings size={16} />
@@ -721,7 +748,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <div className="apple-sheet" onClick={(e) => e.stopPropagation()}>
             <div className="flex-between" style={{ marginBottom: 14 }}>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>
-                系統密碼與 GAS 雲端同步設定
+                活動資訊、密碼與 GAS 雲端設定
               </h2>
               <button
                 type="button"
@@ -734,6 +761,78 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
 
             <div className="page-stack" style={{ gap: 14 }}>
+              <div
+                style={{
+                  background: 'var(--bg-subtle)',
+                  padding: 12,
+                  borderRadius: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ fontWeight: 700, fontSize: 13.5 }}>
+                  活動標題與副標（可直接套用到未來新活動）
+                </div>
+                <div className="grid-2">
+                  <div className="apple-field">
+                    <label className="apple-label" htmlFor="trip-title-edit">
+                      活動主標題
+                    </label>
+                    <input
+                      id="trip-title-edit"
+                      className="apple-input"
+                      value={tripTitleDraft}
+                      onChange={(e) => setTripTitleDraft(e.target.value)}
+                      placeholder="例：2027 冬季台中排球包棟"
+                    />
+                  </div>
+                  <div className="apple-field">
+                    <label className="apple-label" htmlFor="trip-date-edit">
+                      活動日期範圍
+                    </label>
+                    <input
+                      id="trip-date-edit"
+                      className="apple-input tabular"
+                      value={tripDateRangeDraft}
+                      onChange={(e) => setTripDateRangeDraft(e.target.value)}
+                      placeholder="例：2027/01/22 (五) – 01/24 (日)"
+                    />
+                  </div>
+                </div>
+                <div className="apple-field">
+                  <label className="apple-label" htmlFor="trip-subtitle-edit">
+                    導覽列副標摘要
+                  </label>
+                  <input
+                    id="trip-subtitle-edit"
+                    className="apple-input"
+                    value={tripSubtitleDraft}
+                    onChange={(e) => setTripSubtitleDraft(e.target.value)}
+                    placeholder="例：01.22 – 01.24 · 烈美館 × 諾亞西屯 × VolleyZone"
+                  />
+                </div>
+                <div>
+                  <button
+                    type="button"
+                    className="btn-apple btn-primary btn-sm"
+                    onClick={() =>
+                      updateTripMeta({
+                        title: tripTitleDraft.trim() || state.tripMeta.title,
+                        subtitle:
+                          tripSubtitleDraft.trim() || state.tripMeta.subtitle,
+                        dateRange:
+                          tripDateRangeDraft.trim() || state.tripMeta.dateRange,
+                      })
+                    }
+                  >
+                    儲存活動標題資訊
+                  </button>
+                </div>
+              </div>
+
+              <div className="divider" />
+
               <div className="grid-3">
                 <div className="apple-field">
                   <label className="apple-label" htmlFor="pin-admin-edit">

@@ -41,6 +41,7 @@ export function ItineraryTab() {
     updateItineraryChoices,
     updateItineraryOverride,
     addExtraItineraryItem,
+    updateExtraItineraryItem,
     deleteExtraItineraryItem,
     setActiveTab,
     setFocusedSessionId,
@@ -52,10 +53,12 @@ export function ItineraryTab() {
   const [dayFilter, setDayFilter] = useState<DayFilter>('ALL');
   const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState({
+    day: 'D1' as 'D1' | 'D2' | 'D3',
     timeDisplay: '',
     title: '',
     location: '',
     description: '',
+    mapsUrl: '',
   });
 
   const [showAddForm, setShowAddForm] = useState(false);
@@ -128,15 +131,33 @@ export function ItineraryTab() {
   const startEditing = (ev: CalendarEventSpec) => {
     setEditingEventId(ev.id);
     setEditDraft({
+      day: ev.day,
       timeDisplay: ev.timeDisplay,
       title: ev.title,
       location: ev.location,
       description: ev.description,
+      mapsUrl: ev.mapsUrl,
     });
   };
 
-  const saveEdit = (evId: string) => {
-    updateItineraryOverride(evId, editDraft);
+  const saveEdit = (ev: CalendarEventSpec) => {
+    if (ev.isExtra) {
+      updateExtraItineraryItem(ev.id, {
+        day: editDraft.day,
+        timeDisplay: editDraft.timeDisplay.trim() || ev.timeDisplay,
+        title: editDraft.title.trim() || ev.title,
+        location: editDraft.location.trim() || ev.location,
+        description: editDraft.description,
+        mapsUrl: editDraft.mapsUrl.trim() || undefined,
+      });
+    } else {
+      updateItineraryOverride(ev.id, {
+        timeDisplay: editDraft.timeDisplay,
+        title: editDraft.title,
+        location: editDraft.location,
+        description: editDraft.description,
+      });
+    }
     setEditingEventId(null);
   };
 
@@ -337,6 +358,24 @@ export function ItineraryTab() {
                 gap: 10,
               }}
             >
+              <div className="flex-between">
+                <div>
+                  <strong style={{ fontSize: 14 }}>新增自訂行程時段</strong>
+                  <span
+                    className="muted"
+                    style={{ fontSize: 12, marginLeft: 8 }}
+                  >
+                    儲存後將自動依該日時間先後排序
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn-apple btn-secondary btn-sm"
+                  onClick={() => setShowAddForm(false)}
+                >
+                  <X size={13} /> 收合
+                </button>
+              </div>
               <div className="grid-3">
                 <div className="apple-field">
                   <label className="apple-label">所屬天數</label>
@@ -356,7 +395,7 @@ export function ItineraryTab() {
                   </select>
                 </div>
                 <div className="apple-field">
-                  <label className="apple-label">時間顯示</label>
+                  <label className="apple-label">時間顯示（決定排序）</label>
                   <input
                     className="apple-input tabular"
                     value={newItem.timeDisplay}
@@ -378,7 +417,7 @@ export function ItineraryTab() {
                   />
                 </div>
               </div>
-              <div className="grid-2">
+              <div className="grid-3">
                 <div className="apple-field">
                   <label className="apple-label">行程標題</label>
                   <input
@@ -402,10 +441,21 @@ export function ItineraryTab() {
                     placeholder="選填行程備註"
                   />
                 </div>
+                <div className="apple-field">
+                  <label className="apple-label">Google Maps 連結（選填）</label>
+                  <input
+                    className="apple-input"
+                    value={newItem.mapsUrl}
+                    onChange={(e) =>
+                      setNewItem({ ...newItem, mapsUrl: e.target.value })
+                    }
+                    placeholder="留空會自動以地點搜尋"
+                  />
+                </div>
               </div>
               <div className="flex-row">
                 <button type="submit" className="btn-apple btn-primary btn-sm">
-                  確認新增至行程表
+                  確認新增並自動排序
                 </button>
                 <button
                   type="button"
@@ -422,8 +472,7 @@ export function ItineraryTab() {
             className="muted"
             style={{ marginTop: 10, fontSize: 12, lineHeight: 1.5 }}
           >
-            匯款備忘：諾亞西屯館 富邦(012) 82110000148120（張仁豪）｜烈美館兩晚包棟｜VolleyZone
-            九小時包場（目前設定：
+            場館備忘：諾亞西屯館｜烈美館兩晚包棟｜VolleyZone 九小時包場（目前冷氣設定：
             {state.itineraryChoices.includeCourtAC ? '加開冷氣' : '不開冷氣'}）
           </div>
         </section>
@@ -500,6 +549,22 @@ export function ItineraryTab() {
                         }}
                       >
                         <div className="grid-3">
+                          {ev.isExtra && (
+                            <select
+                              className="apple-select"
+                              value={editDraft.day}
+                              onChange={(e) =>
+                                setEditDraft({
+                                  ...editDraft,
+                                  day: e.target.value as 'D1' | 'D2' | 'D3',
+                                })
+                              }
+                            >
+                              <option value="D1">Day 1 (1/22)</option>
+                              <option value="D2">Day 2 (1/23)</option>
+                              <option value="D3">Day 3 (1/24)</option>
+                            </select>
+                          )}
                           <input
                             className="apple-input tabular"
                             value={editDraft.timeDisplay}
@@ -509,7 +574,7 @@ export function ItineraryTab() {
                                 timeDisplay: e.target.value,
                               })
                             }
-                            placeholder="時間"
+                            placeholder="時間（例：14:00 – 15:00）"
                           />
                           <input
                             className="apple-input"
@@ -545,13 +610,26 @@ export function ItineraryTab() {
                           }
                           placeholder="行程說明"
                         />
+                        {ev.isExtra && (
+                          <input
+                            className="apple-input"
+                            value={editDraft.mapsUrl}
+                            onChange={(e) =>
+                              setEditDraft({
+                                ...editDraft,
+                                mapsUrl: e.target.value,
+                              })
+                            }
+                            placeholder="Google Maps 連結（選填）"
+                          />
+                        )}
                         <div className="flex-row">
                           <button
                             type="button"
                             className="btn-apple btn-primary btn-sm"
-                            onClick={() => saveEdit(ev.id)}
+                            onClick={() => saveEdit(ev)}
                           >
-                            <Check size={13} /> 儲存變更
+                            <Check size={13} /> 儲存並排序
                           </button>
                           <button
                             type="button"
@@ -724,13 +802,13 @@ export function ItineraryTab() {
                               <CalendarPlus size={13} />
                             </a>
 
-                            {isAdmin && !ev.isExtra && (
+                            {isAdmin && (
                               <button
                                 type="button"
                                 className="apple-icon-btn"
                                 style={{ width: 30, height: 30 }}
                                 onClick={() => startEditing(ev)}
-                                title="編輯此行程文字"
+                                title="編輯此行程"
                                 aria-label="編輯行程"
                               >
                                 <Edit3 size={13} />

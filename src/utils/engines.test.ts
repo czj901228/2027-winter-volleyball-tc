@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createInitialTripState } from '../data/initialData';
+import { migrateTripState } from '../services/storageService';
 import { buildItineraryEvents } from './calendarExport';
 import { calculateCarRouteSchedule } from './carpoolRouteEngine';
 import {
@@ -14,6 +15,7 @@ import {
   getRoundLabel,
   optimizeMultiRoundDraft,
   parseClockToMinutes,
+  validatePositionPreferences,
 } from './volleyballEngine';
 
 describe('2027 Winter Volleyball TC v2 Core Engines', () => {
@@ -269,5 +271,139 @@ describe('2027 Winter Volleyball TC v2 Core Engines', () => {
     const texts = state.eventPlan.checklist.map((c) => c.text).join(' ');
     expect(texts).toContain('紙箱');
     expect(texts).toContain('垃圾袋');
+  });
+
+  it('sorts extra itinerary items chronologically including late-night post-midnight items on D2', () => {
+    const state = createInitialTripState();
+    const events = buildItineraryEvents(state.itineraryChoices, {}, [
+      {
+        id: 'ex-d1-early',
+        day: 'D1',
+        timeDisplay: '13:30 – 14:00',
+        title: '中場買手搖',
+        location: '諾亞西屯館附近',
+        description: '買飲料',
+        mapsUrl: '',
+      },
+      {
+        id: 'ex-d2-late',
+        day: 'D2',
+        timeDisplay: '01:00 – 02:00',
+        title: '深夜慶功聊天',
+        location: '烈美館',
+        description: '續攤',
+        mapsUrl: '',
+      },
+      {
+        id: 'ex-d2-morning',
+        day: 'D2',
+        timeDisplay: '09:30 – 10:30',
+        title: '早起咖啡',
+        location: '逢甲',
+        description: '醒腦',
+        mapsUrl: '',
+      },
+    ]);
+
+    const d1Titles = events.filter((e) => e.day === 'D1').map((e) => e.title);
+    expect(d1Titles.indexOf('中場買手搖')).toBeGreaterThan(
+      d1Titles.findIndex((t) => t.includes('男網專場')),
+    );
+    expect(d1Titles.indexOf('中場買手搖')).toBeLessThan(
+      d1Titles.findIndex((t) => t.includes('混排交流場')),
+    );
+
+    const d2Titles = events.filter((e) => e.day === 'D2').map((e) => e.title);
+    expect(d2Titles[0]).toBe('早起咖啡');
+    expect(d2Titles[d2Titles.length - 1]).toBe('深夜慶功聊天');
+  });
+
+  it('validates volleyball position preferences (min 2, up to 4, allows tied ranks)', () => {
+    expect(validatePositionPreferences({}).valid).toBe(false);
+    expect(validatePositionPreferences({ OP: 1 }).valid).toBe(false);
+    expect(
+      validatePositionPreferences({ OP: 1, OH: 2, S: 2, MB: 4 }),
+    ).toEqual({ valid: true, count: 4 });
+    expect(validatePositionPreferences({ S: 1, OH: 1 })).toEqual({
+      valid: true,
+      count: 2,
+    });
+  });
+
+  it('drafts Men Net 6v6 teams with exact 1S/2OH/2MB/1OP composition and gives players preferred positions & variety', () => {
+    const state = createInitialTripState();
+    const mens = state.volleyballSessions.find((s) => s.id === 's-d1-mens')!;
+    expect(mens.usePositionDraft).toBe(true);
+
+    const res = optimizeMultiRoundDraft({
+      attendeeIds: mens.attendeeIds,
+      teamCount: 2,
+      freeRoundKeys: ['R1', 'R2', 'R3', 'R4'],
+      members: state.members,
+      rules: [],
+      usePositionDraft: true,
+      iterations: 2200,
+    });
+
+    expect(res.positionAssignments).toBeDefined();
+    const memberMap = new Map(state.members.map((m) => [m.id, m]));
+    const positionsPlayedByMember = new Map<string, Set<string>>();
+    const bestRankHitByMember = new Map<string, number>();
+
+    for (const rk of ['R1', 'R2', 'R3', 'R4']) {
+      for (const tk of ['A', 'B']) {
+        const roster = res.drafts[rk][tk];
+        expect(roster).toHaveLength(6);
+        const posMap = res.positionAssignments![rk][tk];
+        const counts = { S: 0, OH: 0, MB: 0, OP: 0 };
+        for (const pid of roster) {
+          const p = posMap[pid];
+          expect(p).toBeDefined();
+          counts[p] += 1;
+          if (!positionsPlayedByMember.has(pid)) {
+            positionsPlayedByMember.set(pid, new Set());
+          }
+          positionsPlayedByMember.get(pid)!.add(p);
+          const prefRank = memberMap.get(pid)?.positionPrefs?.[p] ?? 99;
+          bestRankHitByMember.set(
+            pid,
+            Math.min(bestRankHitByMember.get(pid) ?? 99, prefRank),
+          );
+        }
+        expect(counts).toEqual({ S: 1, OH: 2, MB: 2, OP: 1 });
+      }
+    }
+
+    // Everyone should hit Rank 1 or Rank 2 across the 4 rounds
+    for (const pid of mens.attendeeIds) {
+      expect(bestRankHitByMember.get(pid) ?? 99).toBeLessThanOrEqual(2);
+    }
+    // Majority of players should experience more than 1 position across 4 rounds
+    const multiPosCount = mens.attendeeIds.filter(
+      (pid) => (positionsPlayedByMember.get(pid)?.size ?? 0) >= 2,
+    ).length;
+    expect(multiPosCount).toBeGreaterThanOrEqual(8);
+  });
+
+  it('removes sensitive bank account string from initial and migrated states', () => {
+    const state = createInitialTripState();
+    const serialized = JSON.stringify(state);
+    expect(serialized).not.toContain('82110000148120');
+    expect(serialized).not.toContain('富邦(012)');
+
+    // Ensure migration scrubs cached legacy highlightNote too
+    const legacy = {
+      ...state,
+      landmarks: state.landmarks.map((lm) =>
+        lm.id === 'lm-noah'
+          ? {
+              ...lm,
+              highlightNote: '富邦(012) 82110000148120 匯款後需回傳截圖確認',
+            }
+          : lm,
+      ),
+    };
+    const migrated = migrateTripState(legacy);
+    expect(JSON.stringify(migrated)).not.toContain('82110000148120');
   });
 });

@@ -560,7 +560,6 @@ export const TAICHUNG_LANDMARKS: TaichungLandmark[] = [
     lat: 24.1815,
     lng: 120.6195,
     mapsUrl: 'https://www.google.com/maps/search/?api=1&query=諾亞方舟室內排球館+西屯館',
-    highlightNote: '富邦(012) 82110000148120 匯款後需回傳截圖確認',
   },
   {
     id: 'lm-volleyzone',
@@ -572,7 +571,7 @@ export const TAICHUNG_LANDMARKS: TaichungLandmark[] = [
     lat: 24.1602,
     lng: 120.6254,
     mapsUrl: 'https://www.google.com/maps/search/?api=1&query=VolleyZone+排球地帶+台中',
-    highlightNote: '休息區飲酒須先鋪一層厚紙箱，再鋪一層黑色厚塑膠袋！',
+    highlightNote: '休息區飲酒須先鋪一層厚紙箱，再鋪一層黑色厚垃圾袋！',
   },
   {
     id: 'lm-fengchia',
@@ -598,6 +597,22 @@ export const TAICHUNG_LANDMARKS: TaichungLandmark[] = [
   },
 ];
 
+// 預設男網專位志願範例（團員可自行於排球頁／人員名單修改，至少選 2 個位置）
+export const DEFAULT_POSITION_PREFS: Record<string, Member['positionPrefs']> = {
+  m01: { S: 1, OP: 2, OH: 3 },
+  m02: { OH: 1, OP: 2, MB: 3 },
+  m03: { MB: 1, OH: 2, OP: 3 },
+  m04: { OP: 1, OH: 2, S: 2, MB: 4 },
+  m05: { MB: 1, OP: 2, OH: 3 },
+  m07: { S: 1, OP: 2, OH: 2 },
+  m10: { OH: 1, OP: 2, MB: 3 },
+  m12: { MB: 1, OH: 2, OP: 3 },
+  m15: { OH: 1, MB: 2, OP: 2 },
+  m18: { OP: 1, OH: 2, MB: 3 },
+  m19: { MB: 1, OH: 2, S: 3 },
+  m20: { OH: 1, OP: 2, S: 2 },
+};
+
 export function createInitialVolleyballSessions(
   members: Member[],
 ): VolleyballSession[] {
@@ -607,10 +622,11 @@ export function createInitialVolleyballSessions(
     .map((m) => m.id);
   const allTwentyOneIds = members.map((m) => m.id);
 
-  const buildDrafts = (
+  const buildDraftResult = (
     attendeeIds: string[],
     teamCount: 2 | 3 | 4,
     roundsCount: number,
+    usePositionDraft = false,
   ) =>
     optimizeMultiRoundDraft({
       attendeeIds,
@@ -618,7 +634,10 @@ export function createInitialVolleyballSessions(
       freeRoundKeys: getRoundKeys(roundsCount),
       members,
       iterations: 2200,
-    }).drafts;
+      usePositionDraft,
+    });
+
+  const mensResult = buildDraftResult(maleIds, 2, 4, true);
 
   return [
     {
@@ -633,14 +652,16 @@ export function createInitialVolleyballSessions(
       netLabel: '男網',
       roundsCount: 4,
       teamCount: 2,
-      courtSizeLabel: '6v6 雙隊對決',
+      courtSizeLabel: '6v6 專位對決（1舉球・2大砲・2欄中・1舉對）',
       rotationMode: 'single_match',
       targetScore: 25,
       allowDeuce: true,
       roundBreakMinutes: 5,
       attendeeIds: maleIds,
       arrivedIds: [...maleIds],
-      drafts: buildDrafts(maleIds, 2, 4),
+      usePositionDraft: true,
+      drafts: mensResult.drafts,
+      positionAssignments: mensResult.positionAssignments,
     },
     {
       id: 's-d1-mixed',
@@ -661,7 +682,7 @@ export function createInitialVolleyballSessions(
       roundBreakMinutes: 0,
       attendeeIds: twentyIds,
       arrivedIds: [...twentyIds],
-      drafts: buildDrafts(twentyIds, 3, 3),
+      drafts: buildDraftResult(twentyIds, 3, 3).drafts,
     },
     {
       id: 's-d2-alcohol',
@@ -682,7 +703,7 @@ export function createInitialVolleyballSessions(
       roundBreakMinutes: 5,
       attendeeIds: allTwentyOneIds,
       arrivedIds: [...allTwentyOneIds],
-      drafts: buildDrafts(allTwentyOneIds, 3, 8),
+      drafts: buildDraftResult(allTwentyOneIds, 3, 8).drafts,
       linkedToEventHub: true,
     },
     {
@@ -704,7 +725,7 @@ export function createInitialVolleyballSessions(
       roundBreakMinutes: 0,
       attendeeIds: twentyIds,
       arrivedIds: [...twentyIds],
-      drafts: buildDrafts(twentyIds, 3, 3),
+      drafts: buildDraftResult(twentyIds, 3, 3).drafts,
     },
   ];
 }
@@ -1004,9 +1025,21 @@ export function createInitialEventPlan(): SpecialEventPlan {
 }
 
 export function createInitialTripState(): TripState {
-  const members = INITIAL_MEMBERS.map((m) => ({ ...m }));
+  const members = INITIAL_MEMBERS.map((m) => ({
+    ...m,
+    positionPrefs: m.positionPrefs
+      ? { ...m.positionPrefs }
+      : DEFAULT_POSITION_PREFS[m.id]
+        ? { ...DEFAULT_POSITION_PREFS[m.id] }
+        : undefined,
+  }));
   return {
     version: 2,
+    tripMeta: {
+      title: '2027 冬季台中排球包棟',
+      subtitle: '01.22 – 01.24 · 烈美館 × 諾亞西屯 × VolleyZone',
+      dateRange: '2027/01/22 (五) – 01/24 (日)',
+    },
     members,
     itineraryChoices: {
       day1Night: 'homestay_party',
@@ -1020,6 +1053,7 @@ export function createInitialTripState(): TripState {
     draftRules: [],
     eventPlan: createInitialEventPlan(),
     carsByLeg: createSuggestedCars(),
+    landmarks: TAICHUNG_LANDMARKS.map((l) => ({ ...l })),
     rooms: [
       {
         id: 'room-1',
