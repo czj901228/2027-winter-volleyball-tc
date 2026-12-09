@@ -6,7 +6,6 @@ import {
   Check,
   Download,
   Edit3,
-  Flame,
   MapPin,
   MonitorPlay,
   Navigation,
@@ -94,17 +93,17 @@ export function ItineraryTab() {
     {
       key: 'D1',
       label: 'Day 1 · 1/22 (五)',
-      sub: '北中車隊南下 ➔ 諾亞西屯館（男網＆混排）➔ 烈美館入住開玩',
+      sub: '南下 ➔ 諾亞西屯館 ➔ 烈美館',
     },
     {
       key: 'D2',
       label: 'Day 2 · 1/23 (六)',
-      sub: '早午餐補給 ➔ VolleyZone 瘋狂 9 小時酒精排球 ➔ 深夜宵夜',
+      sub: '早午餐 ➔ VolleyZone 9hr 酒精排球 ➔ 宵夜',
     },
     {
       key: 'D3',
       label: 'Day 3 · 1/24 (日)',
-      sub: '退房 ➔ 諾亞混排收尾戰 ➔ 慶功聚餐 ➔ 平安返程',
+      sub: '退房 ➔ 諾亞混排 ➔ 慶功 ➔ 返程',
     },
   ];
 
@@ -116,12 +115,12 @@ export function ItineraryTab() {
     for (const car of state.carsByLeg[leg]) {
       const sched = calculateCarRouteSchedule(car);
       if (car.driverId === whoAmIId) {
-        return `${car.name}（您是車長 · ${sched.driverDepartureClock} 發車 ➔ ${sched.destinationArrivalClock} 抵達）`;
+        return `${car.name}（車長 · ${sched.driverDepartureClock} 發車 ➔ ${sched.destinationArrivalClock} 抵達）`;
       }
       for (const st of sched.stopsSchedule) {
         if (st.passengerIds.includes(whoAmIId)) {
-          const actionWord = leg === 'return' ? '預估下車' : '預估上車';
-          return `${car.name} · 第 ${st.orderIndex} 站「${st.label}」${st.arrivalClock} ${actionWord}`;
+          const actionWord = leg === 'return' ? '下車' : '上車';
+          return `${car.name} · ${st.label} ${st.arrivalClock} ${actionWord}`;
         }
       }
     }
@@ -182,20 +181,16 @@ export function ItineraryTab() {
 
   return (
     <div className="page-stack">
-      {/* Core Header & Day Filter Bar (No clutter KPI cards) */}
       <div className="section-header">
         <div>
-          <h2 className="section-title">三日核心行程時間軸</h2>
-          <p className="section-subtitle">
-            點擊各時段可直接開啟導航、查看分站上車時間、檢視各輪排球分隊或啟動現場計分板
-          </p>
+          <h2 className="section-title">三日行程表</h2>
         </div>
 
         <div className="flex-row">
           <div className="apple-segmented" role="tablist" aria-label="天數篩選">
             {(
               [
-                { id: 'ALL', label: '全部三日' },
+                { id: 'ALL', label: '全部' },
                 { id: 'D1', label: 'D1 (1/22)' },
                 { id: 'D2', label: 'D2 (1/23)' },
                 { id: 'D3', label: 'D3 (1/24)' },
@@ -220,7 +215,7 @@ export function ItineraryTab() {
               showToast('已下載三日行事曆 (.ics)');
             }}
           >
-            <Download size={15} /> 匯入行事曆 (.ics)
+            <Download size={15} /> 匯入行事曆
           </button>
         </div>
       </div>
@@ -642,21 +637,23 @@ export function ItineraryTab() {
                       </div>
                     ) : (
                       <>
-                        <div
-                          className="flex-between"
-                          style={{ alignItems: 'flex-start' }}
-                        >
-                          <div style={{ minWidth: 0, flex: 1 }}>
-                            <div
-                              className="flex-row"
-                              style={{ gap: 8, marginBottom: 5 }}
-                            >
-                              <span className="apple-badge badge-indigo tabular">
-                                {ev.timeDisplay}
-                              </span>
-                              <span
+                        <div className="itinerary-event-row">
+                          <div className="itinerary-time-block">
+                            {ev.timeDisplay}
+                          </div>
+
+                          <div
+                            className="flex-between"
+                            style={{ alignItems: 'flex-start', gap: 10 }}
+                          >
+                            <div style={{ minWidth: 0, flex: 1 }}>
+                              <div style={{ fontSize: 16.5, fontWeight: 700 }}>
+                                {ev.title}
+                              </div>
+
+                              <div
                                 className="muted"
-                                style={{ fontSize: 12.5 }}
+                                style={{ fontSize: 12.5, marginTop: 3 }}
                               >
                                 <MapPin
                                   size={12}
@@ -666,170 +663,154 @@ export function ItineraryTab() {
                                   }}
                                 />
                                 {ev.location}
-                              </span>
-                            </div>
+                              </div>
 
-                            <div style={{ fontSize: 16, fontWeight: 700 }}>
-                              {ev.title}
-                            </div>
+                              {ev.description && (
+                                <p
+                                  className="muted"
+                                  style={{
+                                    margin: '5px 0 0',
+                                    fontSize: 13,
+                                    lineHeight: 1.45,
+                                  }}
+                                >
+                                  {ev.description}
+                                </p>
+                              )}
 
-                            <p
-                              className="muted"
-                              style={{
-                                margin: '5px 0 0',
-                                fontSize: 13.5,
-                                lineHeight: 1.5,
-                              }}
-                            >
-                              {ev.description}
-                            </p>
-
-                            {/* 智慧聯動資訊列：分車時間 / 排球賽制與我的分隊 / 時段工作組 */}
-                            {(ev.linkedCarLeg ||
-                              linkedSession ||
-                              linkedDuty) && (
-                              <div
-                                className="flex-row"
-                                style={{ marginTop: 10, gap: 6 }}
-                              >
-                                {ev.linkedCarLeg && (
-                                  <span className="apple-badge badge-green tabular">
-                                    <Car size={11} />
-                                    {personalCarNote ??
-                                      `共 ${state.carsByLeg[ev.linkedCarLeg].length} 台車分站接駁`}
-                                  </span>
-                                )}
-
-                                {linkedSession && sessionEst && (
-                                  <span className="apple-badge badge-blue tabular">
-                                    <Trophy size={11} />
-                                    {linkedSession.attendeeIds.length} 人 · 分{' '}
-                                    {linkedSession.roundsCount} 輪 ·{' '}
-                                    {linkedSession.teamCount} 隊
-                                    {linkedSession.rotationMode ===
-                                    'round_robin'
-                                      ? '輪打'
-                                      : '不輪打'}{' '}
-                                    · {linkedSession.targetScore}分制（預估{' '}
-                                    {sessionEst.estimatedPlayMinutes} 分鐘）
-                                  </span>
-                                )}
-
-                                {myRoundBadges.length > 0 && (
-                                  <span className="apple-badge badge-orange tabular">
-                                    我的分隊：{myRoundBadges.join(' · ')}
-                                  </span>
-                                )}
-
-                                {linkedDuty &&
-                                  linkedDuty.memberIds.length > 0 && (
-                                    <span className="apple-badge badge-neutral">
-                                      <Users size={11} />
-                                      {linkedDuty.code}組：
-                                      {linkedDuty.memberIds
-                                        .map((id) => memberNameMap.get(id) ?? '')
-                                        .filter(Boolean)
-                                        .join('、')}
+                              {(ev.linkedCarLeg ||
+                                linkedSession ||
+                                linkedDuty) && (
+                                <div
+                                  className="flex-row"
+                                  style={{ marginTop: 8, gap: 6 }}
+                                >
+                                  {ev.linkedCarLeg && (
+                                    <span className="apple-badge badge-green tabular">
+                                      <Car size={11} />
+                                      {personalCarNote ??
+                                        `${state.carsByLeg[ev.linkedCarLeg].length} 台車接駁`}
                                     </span>
                                   )}
-                              </div>
-                            )}
-                          </div>
 
-                          {/* 操作按鈕群 */}
-                          <div className="flex-row" style={{ flexShrink: 0 }}>
-                            {ev.linkedCarLeg && (
-                              <button
-                                type="button"
-                                className="btn-apple btn-tinted btn-sm"
-                                onClick={() => {
-                                  setFocusedMapLeg(ev.linkedCarLeg!);
-                                  setActiveTab('map');
-                                }}
-                              >
-                                <Car size={13} /> 分車與到站時間
-                              </button>
-                            )}
+                                  {linkedSession && sessionEst && (
+                                    <span className="apple-badge badge-blue tabular">
+                                      <Trophy size={11} />
+                                      {linkedSession.attendeeIds.length}人 ·{' '}
+                                      {linkedSession.roundsCount}輪 ·{' '}
+                                      {linkedSession.teamCount}隊 ·{' '}
+                                      {linkedSession.targetScore}分制
+                                    </span>
+                                  )}
 
-                            {linkedSession && (
-                              <>
+                                  {myRoundBadges.length > 0 && (
+                                    <span className="apple-badge badge-orange tabular">
+                                      我：{myRoundBadges.join(' · ')}
+                                    </span>
+                                  )}
+
+                                  {linkedDuty &&
+                                    linkedDuty.memberIds.length > 0 && (
+                                      <span className="apple-badge badge-neutral">
+                                        <Users size={11} />
+                                        {linkedDuty.code}組：
+                                        {linkedDuty.memberIds
+                                          .map((id) => memberNameMap.get(id) ?? '')
+                                          .filter(Boolean)
+                                          .join('、')}
+                                      </span>
+                                    )}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* 操作按鈕群 */}
+                            <div className="flex-row" style={{ flexShrink: 0 }}>
+                              {ev.linkedCarLeg && (
                                 <button
                                   type="button"
                                   className="btn-apple btn-tinted btn-sm"
                                   onClick={() => {
-                                    setFocusedSessionId(linkedSession.id);
-                                    setActiveTab('volleyball');
+                                    setFocusedMapLeg(ev.linkedCarLeg!);
+                                    setActiveTab('map');
                                   }}
                                 >
-                                  <Trophy size={13} /> 分隊與賽程
+                                  <Car size={13} /> 分車
                                 </button>
+                              )}
+
+                              {linkedSession && (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="btn-apple btn-tinted btn-sm"
+                                    onClick={() => {
+                                      setFocusedSessionId(linkedSession.id);
+                                      setActiveTab('volleyball');
+                                    }}
+                                  >
+                                    <Trophy size={13} /> 分隊
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn-apple btn-secondary btn-sm"
+                                    onClick={() =>
+                                      openCourtMode(linkedSession.id)
+                                    }
+                                  >
+                                    <MonitorPlay size={13} /> 計分板
+                                  </button>
+                                </>
+                              )}
+
+                              <a
+                                href={ev.mapsUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-apple btn-secondary btn-sm"
+                              >
+                                <Navigation size={13} /> 導航
+                              </a>
+
+                              <a
+                                href={buildGoogleCalendarUrl(ev)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="btn-apple btn-secondary btn-sm"
+                                title="加入 Google 行事曆"
+                              >
+                                <CalendarPlus size={13} />
+                              </a>
+
+                              {isAdmin && (
                                 <button
                                   type="button"
-                                  className="btn-apple btn-secondary btn-sm"
-                                  onClick={() => openCourtMode(linkedSession.id)}
+                                  className="apple-icon-btn"
+                                  style={{ width: 30, height: 30 }}
+                                  onClick={() => startEditing(ev)}
+                                  title="編輯行程"
+                                  aria-label="編輯行程"
                                 >
-                                  <MonitorPlay size={13} /> 現場模式
+                                  <Edit3 size={13} />
                                 </button>
-                              </>
-                            )}
+                              )}
 
-                            {ev.linkedEventHub && (
-                              <button
-                                type="button"
-                                className="btn-apple btn-primary btn-sm"
-                                onClick={() => setActiveTab('event')}
-                              >
-                                <Flame size={13} /> 活動企劃戰情
-                              </button>
-                            )}
-
-                            <a
-                              href={ev.mapsUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-apple btn-secondary btn-sm"
-                            >
-                              <Navigation size={13} /> 導航
-                            </a>
-
-                            <a
-                              href={buildGoogleCalendarUrl(ev)}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="btn-apple btn-secondary btn-sm"
-                              title="加入單筆 Google 行事曆"
-                            >
-                              <CalendarPlus size={13} />
-                            </a>
-
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                className="apple-icon-btn"
-                                style={{ width: 30, height: 30 }}
-                                onClick={() => startEditing(ev)}
-                                title="編輯此行程"
-                                aria-label="編輯行程"
-                              >
-                                <Edit3 size={13} />
-                              </button>
-                            )}
-
-                            {isAdmin && ev.isExtra && (
-                              <button
-                                type="button"
-                                className="apple-icon-btn"
-                                style={{ width: 30, height: 30 }}
-                                onClick={() => deleteExtraItineraryItem(ev.id)}
-                                title="刪除此自訂行程"
-                                aria-label="刪除自訂行程"
-                              >
-                                <Trash2
-                                  size={13}
-                                  style={{ color: 'var(--apple-red-text)' }}
-                                />
-                              </button>
-                            )}
+                              {isAdmin && ev.isExtra && (
+                                <button
+                                  type="button"
+                                  className="apple-icon-btn"
+                                  style={{ width: 30, height: 30 }}
+                                  onClick={() => deleteExtraItineraryItem(ev.id)}
+                                  title="刪除自訂行程"
+                                  aria-label="刪除自訂行程"
+                                >
+                                  <Trash2
+                                    size={13}
+                                    style={{ color: 'var(--apple-red-text)' }}
+                                  />
+                                </button>
+                              )}
+                            </div>
                           </div>
                         </div>
 

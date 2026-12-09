@@ -3,9 +3,12 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Edit3,
+  Flame,
   Link2,
   Lock,
   MonitorPlay,
@@ -43,7 +46,7 @@ import {
   VOLLEYBALL_POSITIONS,
 } from '../../utils/volleyballEngine';
 
-type VbSubView = 'draft' | 'matches' | 'leaderboard';
+type VbSubView = 'live' | 'draft' | 'matches' | 'leaderboard';
 
 export function VolleyballTab() {
   const {
@@ -67,18 +70,23 @@ export function VolleyballTab() {
     deleteDraftRule,
     upsertMatchRecord,
     deleteMatchRecord,
+    updateEventPlan,
+    adjustEventDelay,
     showToast,
   } = useTrip();
 
   const [subView, setSubView] = useState<VbSubView>('draft');
   const [selectedRound, setSelectedRound] = useState<string>('R1');
+  const [liveSlotKeyBySession, setLiveSlotKeyBySession] = useState<
+    Record<string, string>
+  >({});
   const [showAttendeeDrawer, setShowAttendeeDrawer] = useState(false);
   const [showRuleDrawer, setShowRuleDrawer] = useState(false);
   const [showPositionDrawer, setShowPositionDrawer] = useState(false);
   const [showSessionMetaDrawer, setShowSessionMetaDrawer] = useState(false);
   const [showNewSessionModal, setShowNewSessionModal] = useState(false);
   const [leaderboardScope, setLeaderboardScope] = useState<'all' | 'session'>(
-    'all',
+    'session',
   );
 
   // Free-form rounds count draft per sessionId (allows clearing & typing multi-digit numbers cleanly)
@@ -329,15 +337,61 @@ export function VolleyballTab() {
     setShowNewSessionModal(false);
   };
 
+  const isEventLinked = session.id === state.eventPlan.linkedSessionId;
+  const effectiveDelayMin = isEventLinked ? state.eventPlan.delayMin : 0;
+  const liveScheduleEst = isEventLinked
+    ? estimateSessionSchedule(session, effectiveDelayMin)
+    : timeEst;
+  const liveSlots = liveScheduleEst.scheduledGames;
+  const activeLiveKey = isEventLinked
+    ? state.eventPlan.currentMatchKey
+    : (liveSlotKeyBySession[session.id] ?? liveSlots[0]?.key ?? '');
+  const liveSlotIdx = Math.max(
+    0,
+    liveSlots.findIndex((sl) => sl.key === activeLiveKey),
+  );
+  const currentLiveSlot = liveSlots[liveSlotIdx] ?? liveSlots[0];
+  const nextLiveSlot = liveSlots[liveSlotIdx + 1] ?? null;
+  const currentLiveRecord = currentLiveSlot
+    ? state.volleyballMatches.find(
+        (m) =>
+          m.sessionId === session.id &&
+          m.roundKey === currentLiveSlot.roundKey &&
+          m.gameNum === currentLiveSlot.gameNum,
+      )
+    : undefined;
+  const canControlLive = canRecordMatches || isAdmin;
+
+  const setLiveSlotKey = (nextKey: string) => {
+    if (isEventLinked) {
+      updateEventPlan({ currentMatchKey: nextKey });
+    } else {
+      setLiveSlotKeyBySession((prev) => ({ ...prev, [session.id]: nextKey }));
+    }
+  };
+
+  const myLiveStatus = (() => {
+    if (!whoAmIId || !currentLiveSlot) return null;
+    const roundTeams = session.drafts[currentLiveSlot.roundKey] ?? {};
+    const myTeam = Object.keys(roundTeams).find((tk) =>
+      (roundTeams[tk] ?? []).includes(whoAmIId),
+    );
+    if (!myTeam) return null;
+    const onCourt =
+      myTeam === currentLiveSlot.teamA || myTeam === currentLiveSlot.teamB;
+    return { myTeam, onCourt };
+  })();
+
+  const sessionMatchCount = state.volleyballMatches.filter(
+    (m) => m.sessionId === session.id,
+  ).length;
+
   return (
     <div className="page-stack">
       {/* Header + Court Mode Launch */}
       <div className="section-header">
         <div>
-          <h2 className="section-title">排球多輪分隊・專位配置・賽事戰情</h2>
-          <p className="section-subtitle">
-            支援男網專位分隊（1舉球・2大砲・2欄中・1舉對）、21 人制三隊輪打、自由填入輪數與勝場排行
-          </p>
+          <h2 className="section-title">排球分隊 & 賽程</h2>
         </div>
 
         <div className="flex-row">
@@ -347,7 +401,7 @@ export function VolleyballTab() {
             className="btn-apple btn-primary"
             onClick={() => openCourtMode(session.id)}
           >
-            <MonitorPlay size={16} /> 📺 開啟現場模式（大字分隊／計分板）
+            <MonitorPlay size={16} /> 現場計分板
           </button>
           {isAdmin && (
             <button
@@ -392,16 +446,13 @@ export function VolleyballTab() {
         <div className="apple-segmented">
           {(
             [
-              { id: 'draft', label: '👥 多輪分隊 & 時間預估' },
+              { id: 'live', label: '🔥 進行中' },
+              { id: 'draft', label: '👥 分隊' },
               {
                 id: 'matches',
-                label: `📝 賽程與比分 (${
-                  state.volleyballMatches.filter(
-                    (m) => m.sessionId === session.id,
-                  ).length
-                }/${timeEst.totalGames})`,
+                label: `📝 賽程 (${sessionMatchCount}/${timeEst.totalGames})`,
               },
-              { id: 'leaderboard', label: '🏆 個人勝場排行榜' },
+              { id: 'leaderboard', label: '🏆 勝場榜' },
             ] as Array<{ id: VbSubView; label: string }>
           ).map((tab) => (
             <button
@@ -416,6 +467,206 @@ export function VolleyballTab() {
         </div>
       </div>
 
+      {/* SUBVIEW 0: Live Matchup (Moved from EventHub) */}
+      {subView === 'live' && currentLiveSlot && (
+        <div className="page-stack" style={{ gap: 14 }}>
+          <section className="ev-now-hero" aria-label="現在場上對戰看板">
+            <div className="flex-between">
+              <div className="flex-row" style={{ gap: 8 }}>
+                <span
+                  className="apple-badge"
+                  style={{
+                    background: 'rgba(48, 209, 88, 0.22)',
+                    color: '#48E26E',
+                  }}
+                >
+                  <Flame size={12} /> LIVE · {currentLiveSlot.roundLabel} 第{' '}
+                  {currentLiveSlot.gameNum} 場
+                </span>
+                <span
+                  className="tabular"
+                  style={{ fontSize: 13.5, color: '#D1D1D6', fontWeight: 700 }}
+                >
+                  {currentLiveSlot.startClock} – {currentLiveSlot.endClock}
+                </span>
+                {effectiveDelayMin !== 0 && (
+                  <span
+                    className="apple-badge tabular"
+                    style={{
+                      background: 'rgba(255,69,58,0.24)',
+                      color: '#FF6961',
+                    }}
+                  >
+                    {effectiveDelayMin > 0
+                      ? `+${effectiveDelayMin}m`
+                      : `${effectiveDelayMin}m`}
+                  </span>
+                )}
+              </div>
+
+              {canControlLive && (
+                <div className="flex-row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn-apple btn-sm"
+                    style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }}
+                    disabled={liveSlotIdx <= 0}
+                    onClick={() => setLiveSlotKey(liveSlots[liveSlotIdx - 1].key)}
+                  >
+                    <ChevronLeft size={14} /> 上一場
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-apple btn-sm"
+                    style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }}
+                    disabled={liveSlotIdx >= liveSlots.length - 1}
+                    onClick={() => setLiveSlotKey(liveSlots[liveSlotIdx + 1].key)}
+                  >
+                    下一場 <ChevronRight size={14} />
+                  </button>
+                  {isEventLinked && (
+                    <>
+                      <button
+                        type="button"
+                        className="btn-apple btn-sm"
+                        style={{
+                          background: 'rgba(255,159,10,0.2)',
+                          color: '#FFB340',
+                        }}
+                        onClick={() => adjustEventDelay(5)}
+                      >
+                        +5m
+                      </button>
+                      {effectiveDelayMin !== 0 && (
+                        <button
+                          type="button"
+                          className="btn-apple btn-sm"
+                          style={{
+                            background: 'rgba(255,255,255,0.1)',
+                            color: '#A1A1A6',
+                          }}
+                          onClick={() => updateEventPlan({ delayMin: 0 })}
+                        >
+                          歸零
+                        </button>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="ev-scoreboard-row">
+              <div>
+                <div style={{ fontSize: 19, fontWeight: 800, color: '#5AC8FA' }}>
+                  Team {currentLiveSlot.teamA}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: 'rgba(245,245,247,0.78)',
+                    marginTop: 4,
+                  }}
+                >
+                  {(
+                    session.drafts[currentLiveSlot.roundKey]?.[
+                      currentLiveSlot.teamA
+                    ] ?? []
+                  )
+                    .map((id) => memberMap.get(id)?.name.split(' ')[0])
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              </div>
+
+              <div style={{ textAlign: 'center', padding: '0 10px' }}>
+                {currentLiveRecord ? (
+                  <div
+                    className="tabular"
+                    style={{ fontSize: 30, fontWeight: 800 }}
+                  >
+                    {currentLiveRecord.scoreA} : {currentLiveRecord.scoreB}
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      fontSize: 20,
+                      fontWeight: 800,
+                      color: '#FF9F0A',
+                    }}
+                  >
+                    VS
+                  </div>
+                )}
+                <div style={{ fontSize: 11.5, color: '#A1A1A6', marginTop: 2 }}>
+                  {session.targetScore}分制
+                </div>
+              </div>
+
+              <div style={{ textAlign: 'right' }}>
+                <div style={{ fontSize: 19, fontWeight: 800, color: '#FFB340' }}>
+                  Team {currentLiveSlot.teamB}
+                </div>
+                <div
+                  style={{
+                    fontSize: 12.5,
+                    color: 'rgba(245,245,247,0.78)',
+                    marginTop: 4,
+                  }}
+                >
+                  {(
+                    session.drafts[currentLiveSlot.roundKey]?.[
+                      currentLiveSlot.teamB
+                    ] ?? []
+                  )
+                    .map((id) => memberMap.get(id)?.name.split(' ')[0])
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex-between" style={{ fontSize: 13 }}>
+              <div>
+                休息／翻分：
+                <strong style={{ color: '#48E26E', marginLeft: 4 }}>
+                  {currentLiveSlot.restingTeams.length
+                    ? currentLiveSlot.restingTeams
+                        .map((tk) => `Team ${tk}`)
+                        .join('、')
+                    : '無'}
+                </strong>
+              </div>
+              {nextLiveSlot && (
+                <div style={{ color: '#A1A1A6' }} className="tabular">
+                  下一場 ({nextLiveSlot.startClock})：{nextLiveSlot.roundLabel}{' '}
+                  {nextLiveSlot.teamA} vs {nextLiveSlot.teamB}
+                </div>
+              )}
+            </div>
+
+            {myLiveStatus && (
+              <div
+                style={{
+                  marginTop: 12,
+                  padding: '9px 13px',
+                  borderRadius: 12,
+                  background: myLiveStatus.onCourt
+                    ? 'rgba(48, 209, 88, 0.2)'
+                    : 'rgba(10, 132, 255, 0.2)',
+                  fontSize: 13.5,
+                  fontWeight: 700,
+                }}
+              >
+                {myLiveStatus.onCourt
+                  ? `🟢 你這場上場（${currentLiveSlot.roundKey} · ${myLiveStatus.myTeam} 隊）`
+                  : `🍹 你這場休息／翻分（${currentLiveSlot.roundKey} · ${myLiveStatus.myTeam} 隊）`}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
       {/* SUBVIEW 1: Multi-Round Team Division & Time Estimator */}
       {subView === 'draft' && (
         <>
@@ -424,7 +675,7 @@ export function VolleyballTab() {
               <span className="flex-row">
                 <Clock size={16} style={{ color: 'var(--apple-blue)' }} />
                 <span>
-                  {session.title} — 賽制參數與完賽時間預估（{session.venue}）
+                  {session.title}（{session.venue}）
                 </span>
               </span>
               <div className="flex-row" style={{ gap: 6 }}>
@@ -1405,21 +1656,12 @@ export function VolleyballTab() {
               </div>
             </div>
 
-            {session.linkedToEventHub && (
-              <div
-                className="apple-callout callout-blue"
-                style={{ marginBottom: 14, padding: '9px 14px', fontSize: 12.5 }}
-              >
-                🔗 本場次與「活動企劃（VolleyZone 酒精排球）」雙向同步，在此調整任一輪分隊或登錄比分皆會即時反映至活動戰情室。
-              </div>
-            )}
-
             {session.usePositionDraft && (
               <div
                 className="apple-callout callout-green"
-                style={{ marginBottom: 14, padding: '9px 14px', fontSize: 12.5 }}
+                style={{ marginBottom: 14, padding: '8px 13px', fontSize: 12.5 }}
               >
-                🎯 本場次啟用「男網專位分隊」：每隊自動配置 1 舉球・2 大砲・2 欄中・1 舉對，跨輪次盡量輪換位置並讓每人至少打到志願 1（次之志願 2）。所有團員皆可點上方「專位志願序」設定自己的志願。
+                🎯 男網專位配置：1 舉球・2 大砲・2 欄中・1 舉對（點上方「專位志願序」填寫志願）
               </div>
             )}
 

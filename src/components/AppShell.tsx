@@ -7,7 +7,6 @@ import {
   ClipboardEdit,
   Copy,
   Download,
-  Flame,
   KeyRound,
   MapPin,
   Moon,
@@ -52,21 +51,15 @@ const NAV_ITEMS: Array<{
     icon: <Trophy size={17} />,
   },
   {
-    id: 'event',
-    label: '活動企劃',
-    shortLabel: '活動企劃',
-    icon: <Flame size={17} />,
-  },
-  {
     id: 'map',
-    label: '分車地圖',
-    shortLabel: '分車地圖',
+    label: '分車 & 分房',
+    shortLabel: '分車分房',
     icon: <MapPin size={17} />,
   },
   {
     id: 'logistics',
-    label: '後勤',
-    shortLabel: '後勤',
+    label: '分工 & 財務',
+    shortLabel: '分工財務',
     icon: <Briefcase size={17} />,
   },
 ];
@@ -83,25 +76,25 @@ const ROLE_META: Record<
   user: {
     label: '切換身分',
     pillClass: '',
-    desc: '唯讀檢視行程、個人乘車時間與排球分隊；可直接登記代墊報帳、填寫個人排球專位志願序，並自由申請加入／提議分工或認領／新增準備裝備（經管理員審核後生效）',
+    desc: '唯讀檢視；可登記報帳、填寫排球專位志願、申請分工與認領裝備（經管理員審核）',
     icon: <UserCheck size={14} />,
   },
   driver: {
     label: '車長模式',
     pillClass: 'driver-unlocked',
-    desc: '可設定各車出發地／目的地／分站載人地點（支援地圖點擊選點）、緩衝時間與分車名單',
+    desc: '可編輯各車起終點、分站座標（地圖選點）與乘客名單',
     icon: <Car size={14} />,
   },
   recorder: {
     label: '紀錄員模式',
     pillClass: 'recorder-unlocked',
-    desc: '可操作「📺 現場模式」全螢幕翻分板登錄比分與活動企劃控場（排球分隊重抽與賽制調整僅限管理員）',
+    desc: '可操作現場翻分板、登錄比分與切換進行中場次',
     icon: <ClipboardEdit size={14} />,
   },
   admin: {
     label: '管理員模式',
     pillClass: 'admin-unlocked',
-    desc: '完整權限：排球賽制與重分、編輯活動企劃與地標、審核分工與準備清單、管理分房、編輯行程、核對財務報帳與雲端同步',
+    desc: '完整管理權限：排球分隊、分房、行程、地標、審核與系統設定',
     icon: <ShieldCheck size={14} />,
   },
 };
@@ -117,8 +110,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setWhoAmIId,
     role,
     isAdmin,
-    pendingDutyCount,
-    pendingChecklistCount,
+    pendingApprovalCount,
     syncStatus,
     lastSyncedAt,
     isCloudSyncEnabled,
@@ -295,13 +287,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
           <nav className="desktop-nav-tabs" aria-label="主導覽選單">
             {NAV_ITEMS.map((item) => {
-              const badgeCount = isAdmin
-                ? item.id === 'event'
-                  ? pendingChecklistCount
-                  : item.id === 'logistics'
-                    ? pendingDutyCount
-                    : 0
-                : 0;
+              const badgeCount =
+                isAdmin && item.id === 'logistics' ? pendingApprovalCount : 0;
               return (
                 <button
                   key={item.id}
@@ -370,10 +357,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   syncStatus === 'syncing'
                     ? '雲端同步中…'
                     : syncStatus === 'error'
-                      ? '上次同步失敗，點擊重試'
+                      ? '同步失敗，點擊重試'
                       : lastSyncedAt
-                        ? `已同步（${new Date(lastSyncedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）· 點擊重新拉取`
-                        : '點擊從雲端拉取最新資料'
+                        ? `已同步（${new Date(lastSyncedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）`
+                        : '同步雲端資料'
                 }
                 aria-label="重新同步雲端資料"
                 style={{
@@ -423,7 +410,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   setRecorderPinDraft(state.rolePins.recorderPin);
                   setShowSettingsModal(true);
                 }}
-                title="活動資訊、系統密碼與 GAS 雲端設定"
+                title="活動資訊、密碼與 GAS 設定"
                 aria-label="開啟系統設定"
               >
                 <Settings size={16} />
@@ -459,12 +446,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               justifyContent: 'space-between',
               flexWrap: 'wrap',
               gap: 10,
-              padding: '10px 14px',
+              padding: '9px 14px',
             }}
           >
             <div className="flex-row" style={{ gap: 8, flexWrap: 'wrap' }}>
               <span style={{ fontSize: 13 }}>
-                👋 選擇「我是誰」即可顯示專屬乘車／分房／分隊摘要，並自動帶入報帳與認領身分：
+                👋 選擇「我是誰」快速查看個人乘車、分房與分隊：
               </span>
               <select
                 aria-label="快速選擇個人身分"
@@ -475,7 +462,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   if (e.target.value) setWhoAmIId(e.target.value);
                 }}
               >
-                <option value="">選擇我的名字…</option>
+                <option value="">選擇名字…</option>
                 {state.members.map((m) => (
                   <option key={m.id} value={m.id}>
                     {m.name}
@@ -500,13 +487,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       {/* Mobile iOS Bottom Tab Bar */}
       <nav className="apple-bottom-tabbar" aria-label="手機底部導覽列">
         {NAV_ITEMS.map((item) => {
-          const badgeCount = isAdmin
-            ? item.id === 'event'
-              ? pendingChecklistCount
-              : item.id === 'logistics'
-                ? pendingDutyCount
-                : 0
-            : 0;
+          const badgeCount =
+            isAdmin && item.id === 'logistics' ? pendingApprovalCount : 0;
           return (
             <button
               key={item.id}

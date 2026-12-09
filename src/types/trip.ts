@@ -1,7 +1,7 @@
 export type Gender = 'M' | 'F';
 export type UserRole = 'user' | 'driver' | 'recorder' | 'admin';
 export type CarLeg = 'outbound' | 'local' | 'return';
-export type AppTab = 'itinerary' | 'volleyball' | 'event' | 'map' | 'logistics';
+export type AppTab = 'itinerary' | 'volleyball' | 'map' | 'logistics';
 
 export type VolleyballPosition = 'S' | 'OH' | 'MB' | 'OP';
 export type PositionRank = 1 | 2 | 3 | 4;

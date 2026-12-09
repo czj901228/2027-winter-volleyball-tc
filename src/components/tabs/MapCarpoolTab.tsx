@@ -10,6 +10,7 @@ import {
   Copy,
   Crosshair,
   Edit3,
+  Home,
   Lock,
   MapPin,
   Navigation,
@@ -33,7 +34,7 @@ import {
   getAllCarPassengerIds,
 } from '../../utils/carpoolRouteEngine';
 
-type MapLayerMode = 'carpool' | 'landmarks';
+type MapLayerMode = 'carpool' | 'landmarks' | 'rooms';
 type TileStyle = 'apple' | 'nlsc';
 type ZoomPreset = 'auto' | 'north' | 'taichung';
 type MapPickTarget =
@@ -94,6 +95,10 @@ export function MapCarpoolTab() {
     addLandmark,
     updateLandmark,
     deleteLandmark,
+    addRoom,
+    updateRoom,
+    deleteRoom,
+    assignMemberToRoom,
   } = useTrip();
 
   const [layerMode, setLayerMode] = useState<MapLayerMode>('carpool');
@@ -518,14 +523,38 @@ export function MapCarpoolTab() {
     }
   };
 
+  // 切換回地圖分頁時重新計算 Leaflet 畫布尺寸
+  useEffect(() => {
+    if (layerMode === 'rooms') return;
+    const map = mapInstanceRef.current;
+    if (!map) return;
+    const timer = window.setTimeout(() => {
+      map.invalidateSize();
+    }, 50);
+    return () => window.clearTimeout(timer);
+  }, [layerMode]);
+
+  const memberRoomMap = useMemo(() => {
+    const map = new Map<string, string>();
+    state.rooms.forEach((r) => {
+      r.memberIds.forEach((mid) => map.set(mid, r.name));
+    });
+    return map;
+  }, [state.rooms]);
+
+  const unroomedStayingMembers = useMemo(
+    () =>
+      state.members.filter(
+        (m) => m.staysAtHomestay && !memberRoomMap.has(m.id),
+      ),
+    [memberRoomMap, state.members],
+  );
+
   return (
     <div className="page-stack">
       <div className="section-header">
         <div>
-          <h2 className="section-title">分站載人地圖・自訂地標・車長排車</h2>
-          <p className="section-subtitle">
-            支援依抵達時間自動回推集合時間、直接點擊地圖選點更新座標，並可自由新增／編輯未來活動的場館地標與路線
-          </p>
+          <h2 className="section-title">分車 & 分房</h2>
         </div>
 
         <div className="apple-segmented">
@@ -539,7 +568,7 @@ export function MapCarpoolTab() {
               setMapPickTarget(null);
             }}
           >
-            <Car size={14} /> 分站路線與時間預估
+            <Car size={14} /> 分車地圖
           </button>
           <button
             type="button"
@@ -551,13 +580,337 @@ export function MapCarpoolTab() {
               setMapPickTarget(null);
             }}
           >
-            <MapPin size={14} /> 活動場館與民宿地標 ({state.landmarks.length})
+            <MapPin size={14} /> 地標 ({state.landmarks.length})
+          </button>
+          <button
+            type="button"
+            className={`apple-segment-btn ${
+              layerMode === 'rooms' ? 'active' : ''
+            }`}
+            onClick={() => {
+              setLayerMode('rooms');
+              setMapPickTarget(null);
+            }}
+          >
+            <Home size={14} /> 烈美館分房 ({state.rooms.length})
           </button>
         </div>
       </div>
 
+      {/* Rooms View (Moved from LogisticsTab) */}
+      {layerMode === 'rooms' && (
+        <section className="apple-card" aria-label="烈美館民宿分房">
+          <div className="apple-card-title">
+            <span className="flex-row">
+              <Home size={16} style={{ color: 'var(--apple-blue)' }} />
+              <span>烈美館包棟分房</span>
+            </span>
+            <div className="flex-row">
+              {!isAdmin && (
+                <span className="apple-badge badge-neutral">
+                  <Lock size={11} /> 僅管理員可更動
+                </span>
+              )}
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="btn-apple btn-tinted btn-sm"
+                  onClick={addRoom}
+                >
+                  <Plus size={13} /> 新增房間
+                </button>
+              )}
+            </div>
+          </div>
+
+          {unroomedStayingMembers.length > 0 && (
+            <div
+              className="apple-callout callout-orange"
+              style={{ marginBottom: 14, fontSize: 13 }}
+            >
+              未分房（{unroomedStayingMembers.length} 人）：
+              {unroomedStayingMembers.map((m) => m.name).join('、')}
+            </div>
+          )}
+
+          <div className="grid-3">
+            {state.rooms.map((room) => {
+              const overCap = room.memberIds.length > room.capacity;
+              const fullCap = room.memberIds.length === room.capacity;
+              const genderLabel =
+                room.genderHint === 'M'
+                  ? '男生房'
+                  : room.genderHint === 'F'
+                    ? '女生房'
+                    : '混宿房';
+
+              return (
+                <div
+                  key={room.id}
+                  style={{
+                    background: 'var(--bg-subtle)',
+                    borderRadius: 14,
+                    padding: 14,
+                    border: overCap
+                      ? '1px solid var(--apple-red)'
+                      : '0.5px solid var(--separator)',
+                  }}
+                >
+                  <div
+                    className="flex-between"
+                    style={{ marginBottom: 8, gap: 6 }}
+                  >
+                    {isAdmin ? (
+                      <input
+                        aria-label="房間名稱"
+                        className="apple-input"
+                        style={{
+                          fontWeight: 700,
+                          fontSize: 14,
+                          padding: '3px 8px',
+                        }}
+                        value={room.name}
+                        onChange={(e) =>
+                          updateRoom(room.id, { name: e.target.value })
+                        }
+                      />
+                    ) : (
+                      <strong style={{ fontSize: 14.5 }}>{room.name}</strong>
+                    )}
+                    <div className="flex-row" style={{ gap: 4, flexShrink: 0 }}>
+                      <span
+                        className={`apple-badge tabular ${
+                          overCap
+                            ? 'badge-red'
+                            : fullCap
+                              ? 'badge-green'
+                              : 'badge-neutral'
+                        }`}
+                      >
+                        {room.memberIds.length}/{room.capacity} 人
+                      </span>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          className="apple-icon-btn"
+                          style={{ width: 26, height: 26 }}
+                          title="刪除此房間"
+                          onClick={() => {
+                            if (
+                              window.confirm(
+                                `確定要刪除「${room.name}」嗎？房內成員將回到未分房名單。`,
+                              )
+                            ) {
+                              deleteRoom(room.id);
+                            }
+                          }}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {isAdmin ? (
+                    <div
+                      className="flex-row"
+                      style={{ gap: 6, marginBottom: 10 }}
+                    >
+                      <select
+                        aria-label={`${room.name} 房型性別`}
+                        className="apple-select"
+                        style={{
+                          width: 'auto',
+                          fontSize: 11.5,
+                          padding: '2px 7px',
+                        }}
+                        value={room.genderHint}
+                        onChange={(e) =>
+                          updateRoom(room.id, {
+                            genderHint: e.target.value as 'M' | 'F' | 'mixed',
+                          })
+                        }
+                      >
+                        <option value="M">男生房</option>
+                        <option value="F">女生房</option>
+                        <option value="mixed">混宿房</option>
+                      </select>
+                      <div className="flex-row" style={{ gap: 3 }}>
+                        <button
+                          type="button"
+                          className="btn-apple btn-secondary btn-sm tabular"
+                          style={{ padding: '2px 7px' }}
+                          disabled={room.capacity <= 1}
+                          onClick={() =>
+                            updateRoom(room.id, {
+                              capacity: Math.max(1, room.capacity - 1),
+                            })
+                          }
+                          aria-label={`減少 ${room.name} 人數上限`}
+                        >
+                          −
+                        </button>
+                        <select
+                          aria-label={`${room.name} 人數上限`}
+                          className="apple-select tabular"
+                          style={{
+                            width: 'auto',
+                            fontSize: 11.5,
+                            padding: '2px 7px',
+                          }}
+                          value={room.capacity}
+                          onChange={(e) =>
+                            updateRoom(room.id, {
+                              capacity: Math.max(
+                                1,
+                                Math.min(16, Number(e.target.value) || 4),
+                              ),
+                            })
+                          }
+                        >
+                          {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(
+                            (cap) => (
+                              <option key={cap} value={cap}>
+                                上限 {cap} 人
+                              </option>
+                            ),
+                          )}
+                        </select>
+                        <button
+                          type="button"
+                          className="btn-apple btn-secondary btn-sm tabular"
+                          style={{ padding: '2px 7px' }}
+                          disabled={room.capacity >= 12}
+                          onClick={() =>
+                            updateRoom(room.id, {
+                              capacity: Math.min(12, room.capacity + 1),
+                            })
+                          }
+                          aria-label={`增加 ${room.name} 人數上限`}
+                        >
+                          +
+                        </button>
+                      </div>
+                      <input
+                        aria-label={`${room.name} 備註`}
+                        className="apple-input"
+                        style={{
+                          flex: 1,
+                          minWidth: 90,
+                          fontSize: 11.5,
+                          padding: '2px 7px',
+                        }}
+                        placeholder="備註"
+                        value={room.note ?? ''}
+                        onChange={(e) =>
+                          updateRoom(room.id, { note: e.target.value })
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <div
+                      className="flex-row muted"
+                      style={{ gap: 6, fontSize: 12, marginBottom: 8 }}
+                    >
+                      <span
+                        className={`apple-badge ${
+                          room.genderHint === 'F'
+                            ? 'badge-pink'
+                            : room.genderHint === 'M'
+                              ? 'badge-blue'
+                              : 'badge-neutral'
+                        }`}
+                        style={{ padding: '1px 7px', fontSize: 10.5 }}
+                      >
+                        {genderLabel}
+                      </span>
+                      {room.note && <span>{room.note}</span>}
+                    </div>
+                  )}
+
+                  <div className="flex-row" style={{ gap: 6 }}>
+                    {room.memberIds.map((mid) => {
+                      const m = memberMap.get(mid);
+                      if (!m) return null;
+                      return (
+                        <span
+                          key={mid}
+                          className={`apple-badge ${
+                            mid === whoAmIId ? 'badge-blue' : 'badge-green'
+                          }`}
+                          style={{ padding: '4px 10px', fontSize: 12.5 }}
+                        >
+                          {m.name}
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              style={{
+                                border: 'none',
+                                background: 'none',
+                                cursor: 'pointer',
+                                marginLeft: 4,
+                                fontWeight: 800,
+                                color: 'inherit',
+                              }}
+                              title={`將 ${m.name} 移出此房`}
+                              onClick={() => assignMemberToRoom(mid, null)}
+                            >
+                              ×
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+
+                    {isAdmin && (
+                      <select
+                        aria-label={`排入或調動成員至 ${room.name}`}
+                        className="apple-select"
+                        style={{
+                          width: 'auto',
+                          fontSize: 12,
+                          padding: '3px 8px',
+                        }}
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) {
+                            assignMemberToRoom(e.target.value, room.id);
+                          }
+                        }}
+                      >
+                        <option value="">+ 排入／換房…</option>
+                        {state.members
+                          .filter(
+                            (m) =>
+                              m.staysAtHomestay &&
+                              !room.memberIds.includes(m.id),
+                          )
+                          .map((m) => {
+                            const curRoom = memberRoomMap.get(m.id);
+                            return (
+                              <option key={m.id} value={m.id}>
+                                {m.name} ({m.gender === 'F' ? '女' : '男'})
+                                {curRoom
+                                  ? ` · ${curRoom.split('·')[0].trim()}`
+                                  : ' · 未分房'}
+                              </option>
+                            );
+                          })}
+                      </select>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {/* Top Filter & Map Controls Strip */}
-      <div className="apple-card apple-card-compact flex-between">
+      <div
+        className="apple-card apple-card-compact flex-between"
+        style={{ display: layerMode === 'rooms' ? 'none' : undefined }}
+      >
         {layerMode === 'carpool' ? (
           <div className="flex-row" style={{ gap: 10 }}>
             <div className="apple-segmented">
@@ -765,7 +1118,10 @@ export function MapCarpoolTab() {
       )}
 
       {/* Main Split View: Map Left + Multi-Stop Station Cards Right */}
-      <div className="map-carpool-layout">
+      <div
+        className="map-carpool-layout"
+        style={{ display: layerMode === 'rooms' ? 'none' : undefined }}
+      >
         <div className="apple-card map-container-card">
           <div
             ref={mapHostRef}

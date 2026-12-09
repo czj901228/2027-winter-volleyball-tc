@@ -1335,3 +1335,43 @@ a:hover {
     transform: rotate(360deg);
   }
 }
+
+/* =========================================
+   Prominent Itinerary Time Layout
+   ========================================= */
+.itinerary-event-row {
+  display: grid;
+  grid-template-columns: 142px minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.itinerary-time-block {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 9px 12px;
+  border-radius: 12px;
+  background: var(--apple-blue);
+  color: #FFFFFF;
+  font-size: 15.5px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  line-height: 1.25;
+  box-shadow: 0 2px 8px rgba(0, 122, 255, 0.22);
+}
+
+@media (max-width: 640px) {
+  .itinerary-event-row {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .itinerary-time-block {
+    justify-self: start;
+    font-size: 15px;
+    padding: 6px 12px;
+  }
+}

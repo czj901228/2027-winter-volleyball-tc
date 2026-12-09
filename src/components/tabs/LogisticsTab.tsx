@@ -1,15 +1,17 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Backpack,
   Camera,
   Check,
   CheckCircle2,
+  CheckSquare,
   ClipboardList,
   Download,
+  Edit3,
   Hand,
-  Home,
-  Lock,
   Plus,
   Receipt,
+  Square,
   Target,
   Trash2,
   UserPlus,
@@ -37,7 +39,14 @@ import {
   VOLLEYBALL_POSITIONS,
 } from '../../utils/volleyballEngine';
 
-type LogisticsSubTab = 'reimburse' | 'rooms_duties' | 'roster';
+type LogisticsSubTab = 'duties' | 'checklist' | 'reimburse' | 'roster';
+
+const EQUIPMENT_GROUP_OPTIONS = [
+  '科技娛樂組',
+  '住宿與派對生活組',
+  '酒精排球與球場清潔組',
+  '其他補充裝備',
+];
 
 export function LogisticsTab() {
   const {
@@ -45,13 +54,10 @@ export function LogisticsTab() {
     whoAmIId,
     isAdmin,
     pendingDutyCount,
+    pendingChecklistCount,
     addReimbursement,
     toggleReimbursementSettled,
     deleteReimbursement,
-    addRoom,
-    updateRoom,
-    deleteRoom,
-    assignMemberToRoom,
     proposeDutyGroup,
     approveDutyGroup,
     updateDutyGroup,
@@ -61,6 +67,16 @@ export function LogisticsTab() {
     cancelDutySignup,
     approveDutySignup,
     rejectDutySignup,
+    toggleEventChecklist,
+    updateChecklistItem,
+    requestClaimChecklistItem,
+    cancelChecklistClaimRequest,
+    approveChecklistClaim,
+    rejectChecklistClaim,
+    removeChecklistClaimer,
+    proposeChecklistItem,
+    approveChecklistItem,
+    deleteChecklistItem,
     addMember,
     updateMember,
     updateMemberPositionPrefs,
@@ -68,7 +84,7 @@ export function LogisticsTab() {
     showToast,
   } = useTrip();
 
-  const [subTab, setSubTab] = useState<LogisticsSubTab>('reimburse');
+  const [subTab, setSubTab] = useState<LogisticsSubTab>('duties');
   const [dutyApplicantDraft, setDutyApplicantDraft] = useState<string>('');
 
   // 提議／新增分工團隊表單
@@ -81,6 +97,19 @@ export function LogisticsTab() {
     description: '',
     alsoJoin: true,
   });
+
+  // 裝備清單認領與新增狀態
+  const [checklistActorDraft, setChecklistActorDraft] = useState<string>('');
+  const [claimNoteByItem, setClaimNoteByItem] = useState<
+    Record<string, string>
+  >({});
+  const [showAddGearForm, setShowAddGearForm] = useState(false);
+  const [newGearGroup, setNewGearGroup] = useState<string>(
+    '酒精排球與球場清潔組',
+  );
+  const [newGearText, setNewGearText] = useState<string>('');
+  const [newGearAlsoClaim, setNewGearAlsoClaim] = useState<boolean>(true);
+  const [editingGearId, setEditingGearId] = useState<string | null>(null);
 
   // 專位志願快速編輯狀態
   const [editingPosMemberId, setEditingPosMemberId] = useState<string | null>(
@@ -198,6 +227,8 @@ export function LogisticsTab() {
 
   const effectiveDutyApplicant =
     dutyApplicantDraft || whoAmIId || state.members[0]?.id || 'm01';
+  const effectiveChecklistActor =
+    checklistActorDraft || whoAmIId || state.members[0]?.id || 'm01';
 
   const handleProposeDutySubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -220,6 +251,19 @@ export function LogisticsTab() {
       alsoJoin: true,
     });
     setShowProposeDutyForm(false);
+  };
+
+  const handleProposeGear = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newGearText.trim()) return;
+    proposeChecklistItem({
+      group: newGearGroup,
+      text: newGearText.trim(),
+      proposedByMemberId: effectiveChecklistActor,
+      alsoClaim: newGearAlsoClaim,
+    });
+    setNewGearText('');
+    setShowAddGearForm(false);
   };
 
   const openRosterPositionEditor = (memberId: string) => {
@@ -246,26 +290,64 @@ export function LogisticsTab() {
 
   const posValidation = validatePositionPreferences(posDraft);
 
-  // 尚未分房且需住宿之團員 & 每位團員目前所在房間對照表
-  const memberRoomMap = new Map<string, string>();
-  state.rooms.forEach((r) => {
-    r.memberIds.forEach((mid) => memberRoomMap.set(mid, r.name));
-  });
-  const unroomedStayingMembers = state.members.filter(
-    (m) => m.staysAtHomestay && !memberRoomMap.has(m.id),
+  const checklistItems = state.eventPlan.checklist;
+  const approvedChecklist = checklistItems.filter(
+    (c) => c.approvalStatus !== 'pending',
   );
+  const checklistDoneCount = approvedChecklist.filter((c) => c.done).length;
+  const groupedChecklist = useMemo(() => {
+    const map = new Map<string, typeof checklistItems>();
+    checklistItems.forEach((item) => {
+      const list = map.get(item.group) ?? [];
+      list.push(item);
+      map.set(item.group, list);
+    });
+    return Array.from(map.entries());
+  }, [checklistItems]);
 
   return (
     <div className="page-stack">
       <div className="section-header">
         <div>
-          <h2 className="section-title">團隊報帳・烈美館分房分工・人員名單</h2>
-          <p className="section-subtitle">
-            財務報帳全體免密碼直接登記；分工表開放自由登記並由管理員審核；分房與名單由管理員統一維護
-          </p>
+          <h2 className="section-title">分工 & 財務</h2>
         </div>
 
         <div className="apple-segmented">
+          <button
+            type="button"
+            className={`apple-segment-btn ${
+              subTab === 'duties' ? 'active' : ''
+            }`}
+            onClick={() => setSubTab('duties')}
+          >
+            <ClipboardList size={14} /> 分工
+            {isAdmin && pendingDutyCount > 0 && (
+              <span
+                className="apple-badge badge-orange tabular"
+                style={{ marginLeft: 4, padding: '1px 6px', fontSize: 10.5 }}
+              >
+                {pendingDutyCount}
+              </span>
+            )}
+          </button>
+          <button
+            type="button"
+            className={`apple-segment-btn ${
+              subTab === 'checklist' ? 'active' : ''
+            }`}
+            onClick={() => setSubTab('checklist')}
+          >
+            <Backpack size={14} /> 裝備清單 ({checklistDoneCount}/
+            {approvedChecklist.length})
+            {isAdmin && pendingChecklistCount > 0 && (
+              <span
+                className="apple-badge badge-orange tabular"
+                style={{ marginLeft: 4, padding: '1px 6px', fontSize: 10.5 }}
+              >
+                {pendingChecklistCount}
+              </span>
+            )}
+          </button>
           <button
             type="button"
             className={`apple-segment-btn ${
@@ -273,24 +355,7 @@ export function LogisticsTab() {
             }`}
             onClick={() => setSubTab('reimburse')}
           >
-            <Receipt size={14} /> 團隊報帳 ({state.reimbursements.length})
-          </button>
-          <button
-            type="button"
-            className={`apple-segment-btn ${
-              subTab === 'rooms_duties' ? 'active' : ''
-            }`}
-            onClick={() => setSubTab('rooms_duties')}
-          >
-            <Home size={14} /> 分房 & 時段分工
-            {pendingDutyCount > 0 && (
-              <span
-                className="apple-badge badge-orange tabular"
-                style={{ marginLeft: 4, padding: '1px 6px', fontSize: 10.5 }}
-              >
-                待審 {pendingDutyCount}
-              </span>
-            )}
+            <Receipt size={14} /> 報帳 ({state.reimbursements.length})
           </button>
           <button
             type="button"
@@ -667,317 +732,620 @@ export function LogisticsTab() {
       )}
 
       {/* =========================================
-         2. 烈美館分房 & 時段工作組分工
+         2. 裝備認領清單（原活動企劃準備清單）
          ========================================= */}
-      {subTab === 'rooms_duties' && (
-        <div className="page-stack" style={{ gap: 16 }}>
-          <section className="apple-card" aria-label="烈美館民宿分房">
+      {subTab === 'checklist' && (
+        <div className="page-stack" style={{ gap: 14 }}>
+          <section className="apple-card" aria-label="裝備認領清單">
             <div className="apple-card-title">
               <span className="flex-row">
-                <Home size={16} style={{ color: 'var(--apple-blue)' }} />
-                <span>烈美館包棟分房表</span>
+                <Backpack size={16} style={{ color: 'var(--apple-blue)' }} />
+                <span>
+                  裝備認領清單（已備妥 {checklistDoneCount} /{' '}
+                  {approvedChecklist.length}）
+                </span>
               </span>
-              <div className="flex-row">
+              <div className="flex-row" style={{ gap: 6 }}>
                 {!isAdmin && (
-                  <span className="apple-badge badge-neutral">
-                    <Lock size={11} /> 僅管理員可更動分房
-                  </span>
+                  <div className="flex-row" style={{ gap: 5 }}>
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      我是：
+                    </span>
+                    <select
+                      aria-label="選擇認領或提議裝備的成員"
+                      className="apple-select"
+                      style={{ width: 'auto', fontSize: 12, padding: '3px 8px' }}
+                      value={effectiveChecklistActor}
+                      onChange={(e) => setChecklistActorDraft(e.target.value)}
+                    >
+                      {state.members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
-                {isAdmin && (
-                  <button
-                    type="button"
-                    className="btn-apple btn-tinted btn-sm"
-                    onClick={addRoom}
-                  >
-                    <Plus size={13} /> 新增房間
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn-apple btn-tinted btn-sm"
+                  onClick={() => setShowAddGearForm((v) => !v)}
+                >
+                  <Plus size={13} /> {isAdmin ? '新增裝備' : '提議新增裝備'}
+                </button>
               </div>
             </div>
 
-            {unroomedStayingMembers.length > 0 && (
+            {isAdmin && pendingChecklistCount > 0 && (
               <div
                 className="apple-callout callout-orange"
-                style={{ marginBottom: 14, fontSize: 13 }}
+                style={{ marginBottom: 12, fontSize: 12.5, padding: '8px 12px' }}
               >
-                尚未排入房間（{unroomedStayingMembers.length} 人）：
-                {unroomedStayingMembers.map((m) => m.name).join('、')}
+                🔔 有 <strong>{pendingChecklistCount}</strong>{' '}
+                筆裝備認領或新增提議待審核
               </div>
             )}
 
-            <div className="grid-3">
-              {state.rooms.map((room) => {
-                const overCap = room.memberIds.length > room.capacity;
-                const fullCap = room.memberIds.length === room.capacity;
-                const genderLabel =
-                  room.genderHint === 'M'
-                    ? '男生房'
-                    : room.genderHint === 'F'
-                      ? '女生房'
-                      : '混宿房';
+            {showAddGearForm && (
+              <form
+                onSubmit={handleProposeGear}
+                style={{
+                  marginBottom: 14,
+                  padding: 12,
+                  borderRadius: 12,
+                  background: 'var(--bg-subtle)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div className="flex-between">
+                  <strong style={{ fontSize: 13.5 }}>
+                    {isAdmin
+                      ? '新增裝備項目'
+                      : '提議新增裝備（管理員審核後上架）'}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-apple btn-secondary btn-sm"
+                    onClick={() => setShowAddGearForm(false)}
+                  >
+                    <X size={13} /> 收合
+                  </button>
+                </div>
+                <div className="grid-3">
+                  <div className="apple-field">
+                    <label className="apple-label" htmlFor="gear-group-select">
+                      分類
+                    </label>
+                    <select
+                      id="gear-group-select"
+                      className="apple-select"
+                      value={newGearGroup}
+                      onChange={(e) => setNewGearGroup(e.target.value)}
+                    >
+                      {EQUIPMENT_GROUP_OPTIONS.map((grp) => (
+                        <option key={grp} value={grp}>
+                          {grp}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="apple-field" style={{ gridColumn: 'span 2' }}>
+                    <label className="apple-label" htmlFor="gear-text-input">
+                      裝備名稱與數量
+                    </label>
+                    <input
+                      id="gear-text-input"
+                      required
+                      className="apple-input"
+                      placeholder="例：備用厚紙箱 5 個、封箱膠帶"
+                      value={newGearText}
+                      onChange={(e) => setNewGearText(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="flex-between">
+                  <label className="flex-row" style={{ fontSize: 13 }}>
+                    <input
+                      type="checkbox"
+                      checked={newGearAlsoClaim}
+                      onChange={(e) => setNewGearAlsoClaim(e.target.checked)}
+                    />
+                    我同時認領攜帶
+                  </label>
+                  <button type="submit" className="btn-apple btn-primary btn-sm">
+                    {isAdmin ? '確認新增' : '送出提議'}
+                  </button>
+                </div>
+              </form>
+            )}
 
-                return (
+            <div className="page-stack" style={{ gap: 16 }}>
+              {groupedChecklist.map(([groupName, items]) => (
+                <div key={groupName}>
                   <div
-                    key={room.id}
                     style={{
-                      background: 'var(--bg-subtle)',
-                      borderRadius: 14,
-                      padding: 14,
-                      border: overCap
-                        ? '1px solid var(--apple-red)'
-                        : '0.5px solid var(--separator)',
+                      fontSize: 13.5,
+                      fontWeight: 700,
+                      color: 'var(--apple-blue)',
+                      marginBottom: 8,
                     }}
                   >
-                    <div
-                      className="flex-between"
-                      style={{ marginBottom: 8, gap: 6 }}
-                    >
-                      {isAdmin ? (
-                        <input
-                          aria-label="房間名稱"
-                          className="apple-input"
-                          style={{
-                            fontWeight: 700,
-                            fontSize: 14,
-                            padding: '3px 8px',
-                          }}
-                          value={room.name}
-                          onChange={(e) =>
-                            updateRoom(room.id, { name: e.target.value })
-                          }
-                        />
-                      ) : (
-                        <strong style={{ fontSize: 14.5 }}>{room.name}</strong>
-                      )}
-                      <div className="flex-row" style={{ gap: 4, flexShrink: 0 }}>
-                        <span
-                          className={`apple-badge tabular ${
-                            overCap
-                              ? 'badge-red'
-                              : fullCap
-                                ? 'badge-green'
-                                : 'badge-neutral'
-                          }`}
-                        >
-                          {room.memberIds.length}/{room.capacity} 床
-                        </span>
-                        {isAdmin && (
-                          <button
-                            type="button"
-                            className="apple-icon-btn"
-                            style={{ width: 26, height: 26 }}
-                            title="刪除此房間"
-                            onClick={() => {
-                              if (
-                                window.confirm(
-                                  `確定要刪除「${room.name}」嗎？房內成員將回到未分房名單。`,
-                                )
-                              ) {
-                                deleteRoom(room.id);
-                              }
-                            }}
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Admin Room Meta Controls: capacity, genderHint, note */}
-                    {isAdmin ? (
-                      <div
-                        className="flex-row"
-                        style={{ gap: 6, marginBottom: 10 }}
-                      >
-                        <select
-                          aria-label={`${room.name} 房型性別`}
-                          className="apple-select"
-                          style={{
-                            width: 'auto',
-                            fontSize: 11.5,
-                            padding: '2px 7px',
-                          }}
-                          value={room.genderHint}
-                          onChange={(e) =>
-                            updateRoom(room.id, {
-                              genderHint: e.target.value as 'M' | 'F' | 'mixed',
-                            })
-                          }
-                        >
-                          <option value="M">男生房</option>
-                          <option value="F">女生房</option>
-                          <option value="mixed">混宿房</option>
-                        </select>
-                        <div className="flex-row" style={{ gap: 3 }}>
-                          <button
-                            type="button"
-                            className="btn-apple btn-secondary btn-sm tabular"
-                            style={{ padding: '2px 7px' }}
-                            disabled={room.capacity <= 1}
-                            onClick={() =>
-                              updateRoom(room.id, {
-                                capacity: Math.max(1, room.capacity - 1),
-                              })
-                            }
-                            aria-label={`減少 ${room.name} 人數上限`}
-                          >
-                            −
-                          </button>
-                          <select
-                            aria-label={`${room.name} 床位上限`}
-                            className="apple-select tabular"
-                            style={{
-                              width: 'auto',
-                              fontSize: 11.5,
-                              padding: '2px 7px',
-                            }}
-                            value={room.capacity}
-                            onChange={(e) =>
-                              updateRoom(room.id, {
-                                capacity: Math.max(
-                                  1,
-                                  Math.min(16, Number(e.target.value) || 4),
-                                ),
-                              })
-                            }
-                          >
-                            {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(
-                              (cap) => (
-                                <option key={cap} value={cap}>
-                                  上限 {cap} 人
-                                </option>
-                              ),
-                            )}
-                          </select>
-                          <button
-                            type="button"
-                            className="btn-apple btn-secondary btn-sm tabular"
-                            style={{ padding: '2px 7px' }}
-                            disabled={room.capacity >= 12}
-                            onClick={() =>
-                              updateRoom(room.id, {
-                                capacity: Math.min(12, room.capacity + 1),
-                              })
-                            }
-                            aria-label={`增加 ${room.name} 人數上限`}
-                          >
-                            +
-                          </button>
-                        </div>
-                        <input
-                          aria-label={`${room.name} 備註`}
-                          className="apple-input"
-                          style={{
-                            flex: 1,
-                            minWidth: 90,
-                            fontSize: 11.5,
-                            padding: '2px 7px',
-                          }}
-                          placeholder="房間備註（例：2F 衛浴）"
-                          value={room.note ?? ''}
-                          onChange={(e) =>
-                            updateRoom(room.id, { note: e.target.value })
-                          }
-                        />
-                      </div>
-                    ) : (
-                      <div
-                        className="flex-row muted"
-                        style={{ gap: 6, fontSize: 12, marginBottom: 8 }}
-                      >
-                        <span
-                          className={`apple-badge ${
-                            room.genderHint === 'F'
-                              ? 'badge-pink'
-                              : room.genderHint === 'M'
-                                ? 'badge-blue'
-                                : 'badge-neutral'
-                          }`}
-                          style={{ padding: '1px 7px', fontSize: 10.5 }}
-                        >
-                          {genderLabel}
-                        </span>
-                        {room.note && <span>{room.note}</span>}
-                      </div>
-                    )}
-
-                    <div className="flex-row" style={{ gap: 6 }}>
-                      {room.memberIds.map((mid) => {
-                        const m = memberMap.get(mid);
-                        if (!m) return null;
-                        return (
-                          <span
-                            key={mid}
-                            className={`apple-badge ${
-                              mid === whoAmIId ? 'badge-blue' : 'badge-green'
-                            }`}
-                            style={{ padding: '4px 10px', fontSize: 12.5 }}
-                          >
-                            {m.name}
-                            {isAdmin && (
-                              <button
-                                type="button"
-                                style={{
-                                  border: 'none',
-                                  background: 'none',
-                                  cursor: 'pointer',
-                                  marginLeft: 4,
-                                  fontWeight: 800,
-                                  color: 'inherit',
-                                }}
-                                title={`將 ${m.name} 移出此房`}
-                                onClick={() => assignMemberToRoom(mid, null)}
-                              >
-                                ×
-                              </button>
-                            )}
-                          </span>
-                        );
-                      })}
-
-                      {isAdmin && (
-                        <select
-                          aria-label={`排入或調動成員至 ${room.name}`}
-                          className="apple-select"
-                          style={{
-                            width: 'auto',
-                            fontSize: 12,
-                            padding: '3px 8px',
-                          }}
-                          value=""
-                          onChange={(e) => {
-                            if (e.target.value) {
-                              assignMemberToRoom(e.target.value, room.id);
-                            }
-                          }}
-                        >
-                          <option value="">+ 排入／換房…</option>
-                          {state.members
-                            .filter(
-                              (m) =>
-                                m.staysAtHomestay &&
-                                !room.memberIds.includes(m.id),
-                            )
-                            .map((m) => {
-                              const curRoom = memberRoomMap.get(m.id);
-                              return (
-                                <option key={m.id} value={m.id}>
-                                  {m.name} ({m.gender === 'F' ? '女' : '男'})
-                                  {curRoom
-                                    ? ` · 目前在 ${curRoom.split('·')[0].trim()}`
-                                    : ' · 未分房'}
-                                </option>
-                              );
-                            })}
-                        </select>
-                      )}
-                    </div>
+                    【{groupName}】
                   </div>
-                );
-              })}
+                  <div className="page-stack" style={{ gap: 8 }}>
+                    {items.map((item) => {
+                      const isPendingItem = item.approvalStatus === 'pending';
+                      const claimers = item.claimedByMemberIds ?? [];
+                      const pendingClaims = item.pendingClaims ?? [];
+                      const alreadyClaimed = claimers.includes(
+                        effectiveChecklistActor,
+                      );
+                      const alreadyPendingClaim = pendingClaims.some(
+                        (p) => p.memberId === effectiveChecklistActor,
+                      );
+                      const proposerName = item.proposedByMemberId
+                        ? memberMap.get(item.proposedByMemberId)?.name
+                        : undefined;
+                      const isEditingItem =
+                        isAdmin && editingGearId === item.id;
+
+                      return (
+                        <div
+                          key={item.id}
+                          style={{
+                            padding: '10px 13px',
+                            borderRadius: 12,
+                            border: isPendingItem
+                              ? '1px solid var(--apple-orange)'
+                              : item.done
+                                ? '1px solid rgba(52, 199, 89, 0.35)'
+                                : '0.5px solid var(--separator)',
+                            background: isPendingItem
+                              ? 'var(--apple-orange-tint)'
+                              : item.done
+                                ? 'var(--apple-green-tint)'
+                                : 'var(--bg-subtle)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                          }}
+                        >
+                          <div className="flex-between" style={{ gap: 8 }}>
+                            <div
+                              className="flex-row"
+                              style={{ gap: 8, flex: 1 }}
+                            >
+                              {isAdmin && !isPendingItem ? (
+                                <button
+                                  type="button"
+                                  onClick={() => toggleEventChecklist(item.id)}
+                                  aria-label={`切換「${item.text}」備妥狀態`}
+                                  style={{
+                                    border: 'none',
+                                    background: 'none',
+                                    cursor: 'pointer',
+                                    padding: 0,
+                                    display: 'flex',
+                                  }}
+                                >
+                                  {item.done ? (
+                                    <CheckSquare
+                                      size={18}
+                                      style={{
+                                        color: 'var(--apple-green-text)',
+                                      }}
+                                    />
+                                  ) : (
+                                    <Square size={18} className="muted" />
+                                  )}
+                                </button>
+                              ) : item.done ? (
+                                <CheckSquare
+                                  size={18}
+                                  style={{ color: 'var(--apple-green-text)' }}
+                                />
+                              ) : (
+                                <Square size={18} className="muted" />
+                              )}
+
+                              {isEditingItem ? (
+                                <div
+                                  className="flex-row"
+                                  style={{ flex: 1, gap: 6 }}
+                                >
+                                  <input
+                                    aria-label="裝備名稱"
+                                    className="apple-input"
+                                    style={{
+                                      fontSize: 13,
+                                      padding: '3px 8px',
+                                      flex: 1,
+                                    }}
+                                    value={item.text}
+                                    onChange={(e) =>
+                                      updateChecklistItem(item.id, {
+                                        text: e.target.value,
+                                      })
+                                    }
+                                  />
+                                  <select
+                                    aria-label="裝備分類"
+                                    className="apple-select"
+                                    style={{
+                                      width: 'auto',
+                                      fontSize: 12,
+                                      padding: '3px 7px',
+                                    }}
+                                    value={item.group}
+                                    onChange={(e) =>
+                                      updateChecklistItem(item.id, {
+                                        group: e.target.value,
+                                      })
+                                    }
+                                  >
+                                    {EQUIPMENT_GROUP_OPTIONS.map((grp) => (
+                                      <option key={grp} value={grp}>
+                                        {grp}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <button
+                                    type="button"
+                                    className="btn-apple btn-primary btn-sm"
+                                    onClick={() => setEditingGearId(null)}
+                                  >
+                                    <Check size={12} />
+                                  </button>
+                                </div>
+                              ) : (
+                                <span
+                                  style={{
+                                    fontWeight: 600,
+                                    fontSize: 13.5,
+                                    textDecoration: item.done
+                                      ? 'line-through'
+                                      : 'none',
+                                  }}
+                                >
+                                  {item.text}
+                                  {proposerName && isPendingItem
+                                    ? `（提議：${proposerName}）`
+                                    : ''}
+                                </span>
+                              )}
+                            </div>
+
+                            <div
+                              className="flex-row"
+                              style={{ gap: 5, flexShrink: 0 }}
+                            >
+                              {isPendingItem ? (
+                                <>
+                                  <span className="apple-badge badge-orange">
+                                    ⏳ 待審
+                                  </span>
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      className="btn-apple btn-sm"
+                                      style={{
+                                        background: 'var(--apple-green)',
+                                        color: '#fff',
+                                      }}
+                                      onClick={() =>
+                                        approveChecklistItem(item.id)
+                                      }
+                                    >
+                                      <Check size={12} /> 核准
+                                    </button>
+                                  )}
+                                  {(isAdmin ||
+                                    item.proposedByMemberId === whoAmIId ||
+                                    item.proposedByMemberId ===
+                                      effectiveChecklistActor) && (
+                                    <button
+                                      type="button"
+                                      className="btn-apple btn-danger-tinted btn-sm"
+                                      onClick={() =>
+                                        deleteChecklistItem(item.id)
+                                      }
+                                    >
+                                      {isAdmin ? '退回' : '撤回'}
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  {isAdmin && !isEditingItem && (
+                                    <button
+                                      type="button"
+                                      className="apple-icon-btn"
+                                      style={{ width: 26, height: 26 }}
+                                      title="編輯項目"
+                                      onClick={() => setEditingGearId(item.id)}
+                                    >
+                                      <Edit3 size={12} />
+                                    </button>
+                                  )}
+                                  {isAdmin && (
+                                    <button
+                                      type="button"
+                                      className="apple-icon-btn"
+                                      style={{ width: 26, height: 26 }}
+                                      title="刪除項目"
+                                      onClick={() =>
+                                        deleteChecklistItem(item.id)
+                                      }
+                                    >
+                                      <Trash2 size={12} />
+                                    </button>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Claimers & Quick Claim */}
+                          {!isPendingItem && (
+                            <div
+                              className="flex-between"
+                              style={{ gap: 6, flexWrap: 'wrap' }}
+                            >
+                              <div className="flex-row" style={{ gap: 5 }}>
+                                {claimers.length === 0 ? (
+                                  <span
+                                    className="muted"
+                                    style={{ fontSize: 12 }}
+                                  >
+                                    待認領
+                                  </span>
+                                ) : (
+                                  claimers.map((mid) => (
+                                    <span
+                                      key={mid}
+                                      className={`apple-badge ${
+                                        mid === whoAmIId
+                                          ? 'badge-blue'
+                                          : 'badge-green'
+                                      }`}
+                                    >
+                                      {memberMap.get(mid)?.name ?? mid}
+                                      {isAdmin && (
+                                        <button
+                                          type="button"
+                                          style={{
+                                            border: 'none',
+                                            background: 'none',
+                                            cursor: 'pointer',
+                                            marginLeft: 4,
+                                            color: 'inherit',
+                                          }}
+                                          onClick={() =>
+                                            removeChecklistClaimer(item.id, mid)
+                                          }
+                                        >
+                                          ×
+                                        </button>
+                                      )}
+                                    </span>
+                                  ))
+                                )}
+                              </div>
+
+                              {isAdmin ? (
+                                <select
+                                  aria-label="直接指派攜帶人"
+                                  className="apple-select"
+                                  style={{
+                                    width: 'auto',
+                                    fontSize: 11.5,
+                                    padding: '2px 7px',
+                                  }}
+                                  value=""
+                                  onChange={(e) => {
+                                    if (e.target.value) {
+                                      requestClaimChecklistItem(
+                                        item.id,
+                                        e.target.value,
+                                      );
+                                    }
+                                  }}
+                                >
+                                  <option value="">+ 指派…</option>
+                                  {state.members
+                                    .filter((m) => !claimers.includes(m.id))
+                                    .map((m) => (
+                                      <option key={m.id} value={m.id}>
+                                        {m.name}
+                                      </option>
+                                    ))}
+                                </select>
+                              ) : (
+                                !alreadyClaimed &&
+                                !alreadyPendingClaim && (
+                                  <div className="flex-row" style={{ gap: 5 }}>
+                                    <input
+                                      aria-label="認領備註"
+                                      className="apple-input"
+                                      style={{
+                                        width: 125,
+                                        fontSize: 11.5,
+                                        padding: '2px 7px',
+                                      }}
+                                      placeholder="備註（選填）"
+                                      value={claimNoteByItem[item.id] ?? ''}
+                                      onChange={(e) =>
+                                        setClaimNoteByItem({
+                                          ...claimNoteByItem,
+                                          [item.id]: e.target.value,
+                                        })
+                                      }
+                                    />
+                                    <button
+                                      type="button"
+                                      className="btn-apple btn-tinted btn-sm"
+                                      onClick={() => {
+                                        requestClaimChecklistItem(
+                                          item.id,
+                                          effectiveChecklistActor,
+                                          claimNoteByItem[item.id] ?? '',
+                                        );
+                                        setClaimNoteByItem({
+                                          ...claimNoteByItem,
+                                          [item.id]: '',
+                                        });
+                                      }}
+                                    >
+                                      <Hand size={12} /> 我來帶
+                                    </button>
+                                  </div>
+                                )
+                              )}
+                            </div>
+                          )}
+
+                          {/* Pending Claims */}
+                          {!isPendingItem && pendingClaims.length > 0 && (
+                            <div
+                              className="flex-row"
+                              style={{
+                                gap: 6,
+                                paddingTop: 5,
+                                borderTop: '0.5px dashed var(--separator)',
+                              }}
+                            >
+                              <span
+                                style={{
+                                  fontSize: 11.5,
+                                  fontWeight: 700,
+                                  color: 'var(--apple-orange-text)',
+                                }}
+                              >
+                                ⏳ 待審認領：
+                              </span>
+                              {pendingClaims.map((req) => {
+                                const reqName =
+                                  memberMap.get(req.memberId)?.name ??
+                                  req.memberId;
+                                return (
+                                  <span
+                                    key={req.id}
+                                    className="apple-badge badge-orange"
+                                    style={{ gap: 5, padding: '3px 8px' }}
+                                  >
+                                    <span>
+                                      {reqName}
+                                      {req.note ? `（${req.note}）` : ''}
+                                    </span>
+                                    {isAdmin ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          className="btn-apple btn-sm"
+                                          style={{
+                                            padding: '1px 6px',
+                                            fontSize: 11,
+                                            background: 'var(--apple-green)',
+                                            color: '#fff',
+                                          }}
+                                          onClick={() =>
+                                            approveChecklistClaim(
+                                              item.id,
+                                              req.id,
+                                            )
+                                          }
+                                        >
+                                          核准
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="btn-apple btn-sm"
+                                          style={{
+                                            padding: '1px 6px',
+                                            fontSize: 11,
+                                            background: 'rgba(255,59,48,0.18)',
+                                            color: 'var(--apple-red-text)',
+                                          }}
+                                          onClick={() =>
+                                            rejectChecklistClaim(
+                                              item.id,
+                                              req.id,
+                                            )
+                                          }
+                                        >
+                                          婉拒
+                                        </button>
+                                      </>
+                                    ) : (
+                                      (req.memberId === whoAmIId ||
+                                        req.memberId ===
+                                          effectiveChecklistActor) && (
+                                        <button
+                                          type="button"
+                                          style={{
+                                            border: 'none',
+                                            background: 'none',
+                                            cursor: 'pointer',
+                                            fontSize: 11,
+                                            textDecoration: 'underline',
+                                            color: 'inherit',
+                                            padding: 0,
+                                          }}
+                                          onClick={() =>
+                                            cancelChecklistClaimRequest(
+                                              item.id,
+                                              req.id,
+                                            )
+                                          }
+                                        >
+                                          取消
+                                        </button>
+                                      )
+                                    )}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           </section>
 
+          {/* 個人行李打包小提醒 */}
+          <section className="apple-card apple-card-compact">
+            <div style={{ fontWeight: 700, fontSize: 14.5, marginBottom: 8 }}>
+              🎒 個人行李打包小提醒
+            </div>
+            <div className="grid-2" style={{ fontSize: 13, lineHeight: 1.6 }}>
+              <div>
+                <strong>運動：</strong>
+                <span className="muted">
+                  排球鞋、護膝防具、排球服／排球襪多帶 2 套替換、大保溫瓶、個人毛巾、按摩槍／筋膜槍
+                </span>
+              </div>
+              <div>
+                <strong>生活：</strong>
+                <span className="muted">
+                  個人換洗衣物、拖鞋／涼鞋、防曬乳、個人常備藥品、行動電源、健保卡、雨傘
+                </span>
+              </div>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {/* =========================================
+         3. 時段工作組分工
+         ========================================= */}
+      {subTab === 'duties' && (
+        <div className="page-stack" style={{ gap: 16 }}>
           <section className="apple-card" aria-label="時段工作組分工">
             <div className="apple-card-title">
               <span className="flex-row">
@@ -985,7 +1353,7 @@ export function LogisticsTab() {
                   size={16}
                   style={{ color: 'var(--apple-blue)' }}
                 />
-                <span>三日時段分工表（自由加入／提議新團隊・管理員審核）</span>
+                <span>三日時段分工表</span>
               </span>
               <div className="flex-row" style={{ gap: 6 }}>
                 {!isAdmin && (
@@ -1799,7 +2167,7 @@ export function LogisticsTab() {
                   <th>排球專位志願</th>
                   <th>出車狀態</th>
                   <th>包棟住宿</th>
-                  <th>分隊戰力權重</th>
+                  {isAdmin && <th>分隊戰力權重</th>}
                   {isAdmin && <th />}
                 </tr>
               </thead>
@@ -1928,8 +2296,8 @@ export function LogisticsTab() {
                         <span>{m.staysAtHomestay ? '入住' : '不住宿'}</span>
                       )}
                     </td>
-                    <td>
-                      {isAdmin ? (
+                    {isAdmin && (
+                      <td>
                         <select
                           aria-label={`${m.name} 戰力評分`}
                           className="apple-select tabular"
@@ -1951,12 +2319,8 @@ export function LogisticsTab() {
                             </option>
                           ))}
                         </select>
-                      ) : (
-                        <span className="muted tabular">
-                          {'★'.repeat(m.skillRating ?? 3)}
-                        </span>
-                      )}
-                    </td>
+                      </td>
+                    )}
                     {isAdmin && (
                       <td className="num">
                         <button

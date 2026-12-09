@@ -167,14 +167,14 @@ export function PersonalPassportCard() {
         <div
           className="passport-cell"
           style={{ cursor: 'pointer' }}
-          onClick={() => setActiveTab('logistics')}
+          onClick={() => setActiveTab('map')}
         >
           <div className="flex-row muted" style={{ fontSize: 12, marginBottom: 4 }}>
             <Home size={14} /> 烈美館分房
           </div>
           {!member.staysAtHomestay ? (
             <div className="muted" style={{ fontSize: 13 }}>
-              無排房需求
+              不住宿
             </div>
           ) : room ? (
             <>
@@ -189,7 +189,7 @@ export function PersonalPassportCard() {
             </>
           ) : (
             <div className="muted" style={{ fontSize: 13 }}>
-              待安排房型
+              待排房
             </div>
           )}
         </div>
@@ -200,7 +200,7 @@ export function PersonalPassportCard() {
           onClick={() => setActiveTab('logistics')}
         >
           <div className="flex-row muted" style={{ fontSize: 12, marginBottom: 4 }}>
-            <ClipboardList size={14} /> 分工任務 & 代墊報帳
+            <ClipboardList size={14} /> 分工 & 報帳
           </div>
           <div style={{ fontSize: 12.5, display: 'flex', flexDirection: 'column', gap: 3 }}>
             {myDuties.length > 0 ? (
@@ -210,11 +210,11 @@ export function PersonalPassportCard() {
                 </div>
               ))
             ) : (
-              <div className="muted">無指定時段工作組</div>
+              <div className="muted">尚無分工</div>
             )}
             <div className="muted tabular" style={{ fontSize: 12 }}>
               <Receipt size={11} style={{ verticalAlign: '-1px', marginRight: 3 }} />
-              已登記代墊：{formatCurrency(myAdvancedTotal)}
+              代墊：{formatCurrency(myAdvancedTotal)}
             </div>
           </div>
         </div>

@@ -111,6 +111,20 @@ export function migrateTripState(parsed: Partial<TripState>): TripState {
     }
   }
 
+  // 若舊本機快取仍為舊版 5 項預設清單且尚未有新認領，升級為新版三組裝備清單
+  const rawChecklist = base.eventPlan.checklist ?? fallback.eventPlan.checklist;
+  const isLegacyDefaultChecklist =
+    rawChecklist.length <= 5 &&
+    rawChecklist.every((c) => /^chk-[1-5]$/.test(c.id)) &&
+    rawChecklist.every(
+      (c) =>
+        (c.pendingClaims?.length ?? 0) === 0 &&
+        (c.id === 'chk-3' || (c.claimedByMemberIds?.length ?? 0) === 0),
+    );
+  const effectiveChecklist = isLegacyDefaultChecklist
+    ? fallback.eventPlan.checklist
+    : rawChecklist;
+
   // 補齊準備清單新欄位，確保舊快取與新審核認領流程相容
   base.eventPlan = {
     ...base.eventPlan,
@@ -118,14 +132,12 @@ export function migrateTripState(parsed: Partial<TripState>): TripState {
       ...fallback.eventPlan.teamMetaByRound,
       ...(base.eventPlan.teamMetaByRound ?? {}),
     },
-    checklist: (base.eventPlan.checklist ?? fallback.eventPlan.checklist).map(
-      (c) => ({
-        ...c,
-        claimedByMemberIds: c.claimedByMemberIds ?? [],
-        pendingClaims: c.pendingClaims ?? [],
-        approvalStatus: c.approvalStatus ?? 'approved',
-      }),
-    ),
+    checklist: effectiveChecklist.map((c) => ({
+      ...c,
+      claimedByMemberIds: c.claimedByMemberIds ?? [],
+      pendingClaims: c.pendingClaims ?? [],
+      approvalStatus: c.approvalStatus ?? 'approved',
+    })),
   };
 
   return base;
