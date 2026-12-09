@@ -14,7 +14,7 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { useTrip } from '../../context/TripContext';
+import { useTrip } from '../../context/useTrip';
 import { TAICHUNG_LANDMARKS } from '../../data/initialData';
 import type { CarAssignment, CarLeg, Member } from '../../types/trip';
 import {
@@ -422,7 +422,7 @@ export function MapCarpoolTab() {
         <div>
           <h2 className="section-title">分站載人地圖・車程時間預估・車長排車</h2>
           <p className="section-subtitle">
-            支援依抵達球館時間自動回推各捷運站／交流道集合時間；切換「車長模式 (預設密碼 0122)」即可新增分站與編輯乘客名單
+            支援依抵達球館時間自動回推各捷運站／交流道集合時間；切換「車長模式」即可新增分站與編輯乘客名單
           </p>
         </div>
 
@@ -612,7 +612,7 @@ export function MapCarpoolTab() {
 
           {!canEditCarpool && layerMode === 'carpool' && (
             <span className="apple-badge badge-neutral">
-              <Lock size={11} /> 切換「車長 (0122)」即可設定分站與調名單
+              <Lock size={11} /> 切換「車長模式」即可設定分站與調名單
             </span>
           )}
         </div>

@@ -139,11 +139,22 @@ export interface EventRuleCard {
   text: string;
 }
 
+export interface ChecklistClaimRequest {
+  id: string;
+  memberId: string;
+  note?: string;
+  requestedAt: string;
+}
+
 export interface EventChecklistItem {
   id: string;
   group: string;
   text: string;
   done: boolean;
+  claimedByMemberIds?: string[];
+  pendingClaims?: ChecklistClaimRequest[];
+  approvalStatus?: 'approved' | 'pending';
+  proposedByMemberId?: string;
 }
 
 export interface EventTeamMeta {
@@ -242,6 +253,7 @@ export interface DutyGroup {
   description: string;
   targetCount: number;
   memberIds: string[];
+  pendingMemberIds?: string[];
 }
 
 export interface TaichungLandmark {

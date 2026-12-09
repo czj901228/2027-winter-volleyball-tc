@@ -69,15 +69,45 @@ export function getTeamKeys(teamCount: 2 | 3 | 4): string[] {
   return ['A', 'B', 'C', 'D'].slice(0, teamCount);
 }
 
+export const MAX_ROUNDS_COUNT = 30;
+
 export function getRoundKeys(roundsCount: number): string[] {
-  const count = Math.max(1, Math.min(8, Math.round(roundsCount)));
+  const count = Math.max(
+    1,
+    Math.min(MAX_ROUNDS_COUNT, Math.round(roundsCount) || 1),
+  );
   return Array.from({ length: count }, (_, i) => `R${i + 1}`);
 }
 
 export function getRoundLabel(roundKey: string): string {
   const num = Number(roundKey.replace('R', '')) || 1;
-  const cn = ['一', '二', '三', '四', '五', '六', '七', '八'][num - 1] ?? String(num);
-  return `第${cn}輪`;
+  const cn = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+  if (num >= 1 && num <= cn.length) {
+    return `第${cn[num - 1]}輪`;
+  }
+  return `第 ${num} 輪`;
+}
+
+export function computeMaxFitRounds(
+  session: Pick<
+    VolleyballSession,
+    | 'slotMinutes'
+    | 'teamCount'
+    | 'rotationMode'
+    | 'targetScore'
+    | 'roundBreakMinutes'
+  >,
+): number {
+  const minutesPerGame = getMinutesPerGame(session.targetScore);
+  const gamesPerRound = getMatchPairingsForRound(
+    session.teamCount,
+    session.rotationMode,
+  ).length;
+  const playPerRound = gamesPerRound * minutesPerGame;
+  const brk = Math.max(0, session.roundBreakMinutes || 0);
+  if (playPerRound <= 0) return 1;
+  const raw = Math.floor((session.slotMinutes + brk) / (playPerRound + brk));
+  return Math.max(1, Math.min(MAX_ROUNDS_COUNT, raw));
 }
 
 export function getMatchPairingsForRound(
@@ -478,7 +508,12 @@ export function optimizeMultiRoundDraft(
 
   if (nPlayers >= teamCount && freeRoundIndices.length > 0) {
     const restarts = 2;
-    const stepsPerRestart = Math.max(800, Math.floor(iterations / restarts));
+    const effectiveIterations =
+      nRounds > 10 ? Math.min(iterations, 2600) : iterations;
+    const stepsPerRestart = Math.max(
+      800,
+      Math.floor(effectiveIterations / restarts),
+    );
 
     for (let run = 0; run < restarts; run++) {
       const plan = run === 0 ? bestPlan.map((a) => Int8Array.from(a)) : buildInitialPlan();

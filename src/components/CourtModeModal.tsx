@@ -11,7 +11,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useTrip } from '../context/TripContext';
+import { useTrip } from '../context/useTrip';
 import {
   estimateSessionSchedule,
   getRoundKeys,
@@ -28,6 +28,7 @@ export function CourtModeModal() {
     courtModeSessionId,
     closeCourtMode,
     openCourtMode,
+    isAdmin,
     canRecordMatches,
     whoAmIId,
     toggleSessionCheckIn,
@@ -310,37 +311,51 @@ export function CourtModeModal() {
                   {session.attendeeIds.length} 人）
                 </div>
                 <div style={{ fontSize: 13, color: '#A1A1A6', marginTop: 2 }}>
-                  點擊名字即可切換到場順序；可依實際到場人員一鍵產生平衡分隊
+                  {canRecordMatches
+                    ? '點擊名字即可切換到場順序；管理員可依實際到場人員一鍵產生平衡分隊'
+                    : '唯讀檢視中（僅管理員／紀錄員可點名報到，僅管理員可重分）'}
                 </div>
               </div>
 
               <div className="flex-row">
-                <button
-                  type="button"
-                  className="btn-apple btn-sm"
-                  style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}
-                  onClick={() => setAllSessionCheckIn(session.id, true)}
-                >
-                  <UserCheck size={14} /> 全員到齊
-                </button>
-                <button
-                  type="button"
-                  className="btn-apple btn-sm"
-                  style={{ background: 'rgba(255,255,255,0.08)', color: '#A1A1A6' }}
-                  onClick={() => setAllSessionCheckIn(session.id, false)}
-                >
-                  清空重點
-                </button>
-                <button
-                  type="button"
-                  className="btn-apple btn-primary btn-sm"
-                  onClick={() => {
-                    runSessionAutoDraft(session.id, 'all', true);
-                    setSubTab('teams');
-                  }}
-                >
-                  <Shuffle size={14} /> 依已到場人員自動平衡分隊
-                </button>
+                {canRecordMatches && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-apple btn-sm"
+                      style={{
+                        background: 'rgba(255,255,255,0.12)',
+                        color: '#fff',
+                      }}
+                      onClick={() => setAllSessionCheckIn(session.id, true)}
+                    >
+                      <UserCheck size={14} /> 全員到齊
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-apple btn-sm"
+                      style={{
+                        background: 'rgba(255,255,255,0.08)',
+                        color: '#A1A1A6',
+                      }}
+                      onClick={() => setAllSessionCheckIn(session.id, false)}
+                    >
+                      清空重點
+                    </button>
+                  </>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="btn-apple btn-primary btn-sm"
+                    onClick={() => {
+                      runSessionAutoDraft(session.id, 'all', true);
+                      setSubTab('teams');
+                    }}
+                  >
+                    <Shuffle size={14} /> 依已到場人員自動平衡分隊
+                  </button>
+                )}
               </div>
             </div>
 
@@ -360,6 +375,7 @@ export function CourtModeModal() {
                   <button
                     key={mid}
                     type="button"
+                    disabled={!canRecordMatches}
                     onClick={() => toggleSessionCheckIn(session.id, mid)}
                     style={{
                       padding: '12px 14px',
@@ -372,7 +388,7 @@ export function CourtModeModal() {
                         : '#1C1C1E',
                       color: '#F5F5F7',
                       textAlign: 'left',
-                      cursor: 'pointer',
+                      cursor: canRecordMatches ? 'pointer' : 'default',
                       display: 'flex',
                       alignItems: 'center',
                       justifyContent: 'space-between',
@@ -400,13 +416,16 @@ export function CourtModeModal() {
         {/* 2. Large-Font Court Team Display */}
         {subTab === 'teams' && (
           <div className="page-stack" style={{ gap: 14 }}>
-            <div className="flex-between">
-              <div className="flex-row" style={{ gap: 6 }}>
+            <div
+              className="flex-between"
+              style={{ alignItems: 'flex-start', gap: 10 }}
+            >
+              <div className="flex-row" style={{ gap: 6, flexWrap: 'wrap' }}>
                 {roundKeys.map((rk) => (
                   <button
                     key={rk}
                     type="button"
-                    className="btn-apple"
+                    className="btn-apple btn-sm"
                     style={{
                       background:
                         safeRound === rk ? '#0A84FF' : 'rgba(255,255,255,0.1)',
@@ -419,14 +438,18 @@ export function CourtModeModal() {
                 ))}
               </div>
 
-              <button
-                type="button"
-                className="btn-apple btn-sm"
-                style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}
-                onClick={() => runSessionAutoDraft(session.id, safeRound, false)}
-              >
-                <Shuffle size={14} /> 重抽本輪 ({safeRound})
-              </button>
+              {isAdmin && (
+                <button
+                  type="button"
+                  className="btn-apple btn-sm"
+                  style={{ background: 'rgba(255,255,255,0.12)', color: '#fff' }}
+                  onClick={() =>
+                    runSessionAutoDraft(session.id, safeRound, false)
+                  }
+                >
+                  <Shuffle size={14} /> 重抽本輪 ({safeRound})
+                </button>
+              )}
             </div>
 
             <div
@@ -675,23 +698,33 @@ export function CourtModeModal() {
                 >
                   <ArrowLeftRight size={14} /> 換邊顯示
                 </button>
-                <button
-                  type="button"
-                  className="btn-apple btn-sm"
-                  style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }}
-                  onClick={undoLastPoint}
-                  disabled={history.length === 0}
-                >
-                  <Undo2 size={14} /> 復原
-                </button>
-                <button
-                  type="button"
-                  className="btn-apple btn-sm"
-                  style={{ background: 'rgba(255,255,255,0.1)', color: '#fff' }}
-                  onClick={resetCurrentScore}
-                >
-                  <RotateCcw size={14} /> 歸零
-                </button>
+                {canRecordMatches && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-apple btn-sm"
+                      style={{
+                        background: 'rgba(255,255,255,0.1)',
+                        color: '#fff',
+                      }}
+                      onClick={undoLastPoint}
+                      disabled={history.length === 0}
+                    >
+                      <Undo2 size={14} /> 復原
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-apple btn-sm"
+                      style={{
+                        background: 'rgba(255,255,255,0.1)',
+                        color: '#fff',
+                      }}
+                      onClick={resetCurrentScore}
+                    >
+                      <RotateCcw size={14} /> 歸零
+                    </button>
+                  </>
+                )}
               </div>
             </div>
 
@@ -712,12 +745,22 @@ export function CourtModeModal() {
                   <div
                     key={side}
                     className={`court-score-pane ${paneIdx === 0 ? 'pane-blue' : 'pane-orange'}`}
-                    onClick={() => adjustScore(side, 1)}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${teamKey} 隊加一分`}
+                    onClick={() => {
+                      if (canRecordMatches) adjustScore(side, 1);
+                    }}
+                    role={canRecordMatches ? 'button' : undefined}
+                    tabIndex={canRecordMatches ? 0 : undefined}
+                    aria-label={
+                      canRecordMatches ? `${teamKey} 隊加一分` : undefined
+                    }
+                    style={{
+                      cursor: canRecordMatches ? 'pointer' : 'default',
+                    }}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
+                      if (
+                        canRecordMatches &&
+                        (e.key === 'Enter' || e.key === ' ')
+                      ) {
                         e.preventDefault();
                         adjustScore(side, 1);
                       }
@@ -734,37 +777,42 @@ export function CourtModeModal() {
                           marginTop: 4,
                         }}
                       >
-                        {roster || '點擊大字直接 +1 分'}
+                        {roster ||
+                          (canRecordMatches
+                            ? '點擊大字直接 +1 分'
+                            : '大字即時看分模式')}
                       </div>
                     </div>
 
                     <div className="court-big-digit">{val}</div>
 
-                    <div
-                      className="flex-row"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        className="btn-apple"
-                        style={{
-                          background: 'rgba(255,255,255,0.14)',
-                          color: '#fff',
-                          minWidth: 72,
-                        }}
-                        onClick={() => adjustScore(side, -1)}
+                    {canRecordMatches && (
+                      <div
+                        className="flex-row"
+                        onClick={(e) => e.stopPropagation()}
                       >
-                        - 1
-                      </button>
-                      <button
-                        type="button"
-                        className="btn-apple btn-primary"
-                        style={{ minWidth: 110 }}
-                        onClick={() => adjustScore(side, 1)}
-                      >
-                        + 1 得分
-                      </button>
-                    </div>
+                        <button
+                          type="button"
+                          className="btn-apple"
+                          style={{
+                            background: 'rgba(255,255,255,0.14)',
+                            color: '#fff',
+                            minWidth: 72,
+                          }}
+                          onClick={() => adjustScore(side, -1)}
+                        >
+                          - 1
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-apple btn-primary"
+                          style={{ minWidth: 110 }}
+                          onClick={() => adjustScore(side, 1)}
+                        >
+                          + 1 得分
+                        </button>
+                      </div>
+                    )}
                   </div>
                 );
               })}
@@ -783,21 +831,23 @@ export function CourtModeModal() {
               <div style={{ fontSize: 13, color: '#A1A1A6' }}>
                 {canRecordMatches
                   ? '您目前具備紀錄員／管理員權限，可直接送出寫入戰情室排行榜'
-                  : '現場任何人皆可點擊翻分並儲存本場比賽結果'}
+                  : '目前為唯讀觀戰模式（如需翻分登錄，請切換為紀錄員或管理員身分）'}
               </div>
-              <button
-                type="button"
-                className="btn-apple"
-                style={{
-                  background: '#30D158',
-                  color: '#000000',
-                  fontWeight: 800,
-                }}
-                onClick={submitCurrentScoreAndNext}
-              >
-                <Check size={16} /> 送出本場比分 ({currentSlot.teamA} {scoreA} :{' '}
-                {scoreB} {currentSlot.teamB}) 並進入下一場
-              </button>
+              {canRecordMatches && (
+                <button
+                  type="button"
+                  className="btn-apple"
+                  style={{
+                    background: '#30D158',
+                    color: '#000000',
+                    fontWeight: 800,
+                  }}
+                  onClick={submitCurrentScoreAndNext}
+                >
+                  <Check size={16} /> 送出本場比分 ({currentSlot.teamA} {scoreA}{' '}
+                  : {scoreB} {currentSlot.teamB}) 並進入下一場
+                </button>
+              )}
             </div>
           </div>
         )}

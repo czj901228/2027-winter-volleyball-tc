@@ -1,5 +1,5 @@
 import { Car, ClipboardList, Home, Receipt, Trophy } from 'lucide-react';
-import { useTrip } from '../context/TripContext';
+import { useTrip } from '../context/useTrip';
 import { calculateCarRouteSchedule } from '../utils/carpoolRouteEngine';
 import { formatCurrency } from '../utils/reimbursementEngine';
 

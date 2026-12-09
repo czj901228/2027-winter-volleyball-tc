@@ -11,6 +11,7 @@ import {
   KeyRound,
   MapPin,
   Moon,
+  RefreshCw,
   Settings,
   Share2,
   ShieldCheck,
@@ -20,7 +21,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { useTrip } from '../context/TripContext';
+import { useTrip } from '../context/useTrip';
 import {
   exportStateAsJson,
   GAS_BACKEND_TEMPLATE_CODE,
@@ -82,7 +83,7 @@ const ROLE_META: Record<
   user: {
     label: '切換身分',
     pillClass: '',
-    desc: '可檢視行程、個人乘車時間、各輪分隊、活動企劃，並自由登記團隊代墊報帳',
+    desc: '唯讀檢視行程、個人乘車時間與排球分隊；可直接登記代墊報帳，並自由登記分工或認領／新增準備裝備（經管理員審核後生效）',
     icon: <UserCheck size={14} />,
   },
   driver: {
@@ -94,13 +95,13 @@ const ROLE_META: Record<
   recorder: {
     label: '紀錄員模式',
     pillClass: 'recorder-unlocked',
-    desc: '可操作排球多輪分隊、開啟「📺 現場模式」全螢幕翻分板、登錄比分與控場活動企劃',
+    desc: '可操作「📺 現場模式」點名報到、全螢幕翻分板登錄比分與活動企劃控場（排球分隊重抽與賽制調整僅限管理員）',
     icon: <ClipboardEdit size={14} />,
   },
   admin: {
     label: '管理員模式',
     pillClass: 'admin-unlocked',
-    desc: '完整權限：可設定行程分支與冷氣方案、編輯行程、核對財務報帳、管理人員分房與雲端同步',
+    desc: '完整權限：排球賽制與重分、審核分工與準備清單認領、管理烈美館分房、編輯行程、核對財務報帳與雲端同步',
     icon: <ShieldCheck size={14} />,
   },
 };
@@ -116,6 +117,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setWhoAmIId,
     role,
     isAdmin,
+    pendingDutyCount,
+    pendingChecklistCount,
+    syncStatus,
+    lastSyncedAt,
+    isCloudSyncEnabled,
+    refreshFromCloud,
     switchRole,
     toastMessage,
     showToast,
@@ -127,6 +134,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     resetAllToDefaults,
   } = useTrip();
 
+  const [dismissedWhoAmIHint, setDismissedWhoAmIHint] = useState(false);
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [selectedRoleTarget, setSelectedRoleTarget] =
     useState<UserRole>('admin');
@@ -178,7 +186,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       ...carLines,
       '',
       `🧾 目前已登記團隊預支報帳總額：${formatCurrency(reimb.totalAmount)}（有代墊公費者請直接至網頁「後勤 > 團隊報帳」登記）`,
-      '⚠️ VolleyZone 重要提醒：休息區飲酒底層務必先鋪「攤平厚紙箱」，上方再鋪「黑色厚大塑膠袋」！',
+      '⚠️ VolleyZone 重要提醒：休息區飲酒底層務必先鋪「攤平厚紙箱」，上方再鋪「黑色厚大垃圾袋」！',
     ].join('\n');
   }, [state]);
 
@@ -196,13 +204,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       setPinInput('');
       setPinError('');
     } else {
-      const hint =
-        selectedRoleTarget === 'driver'
-          ? '預設車長密碼 0122'
-          : selectedRoleTarget === 'recorder'
-            ? '預設紀錄員密碼 1111'
-            : '預設管理員密碼 2027';
-      setPinError(`密碼不正確（${hint}）`);
+      setPinError('密碼不正確，請重新輸入或向總召確認');
     }
   };
 
@@ -268,18 +270,39 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           </div>
 
           <nav className="desktop-nav-tabs" aria-label="主導覽選單">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.id}
-                id={`nav-tab-${item.id}`}
-                type="button"
-                className={`desktop-nav-btn ${activeTab === item.id ? 'active' : ''}`}
-                onClick={() => setActiveTab(item.id)}
-              >
-                {item.icon}
-                <span>{item.label}</span>
-              </button>
-            ))}
+            {NAV_ITEMS.map((item) => {
+              const badgeCount = isAdmin
+                ? item.id === 'event'
+                  ? pendingChecklistCount
+                  : item.id === 'logistics'
+                    ? pendingDutyCount
+                    : 0
+                : 0;
+              return (
+                <button
+                  key={item.id}
+                  id={`nav-tab-${item.id}`}
+                  type="button"
+                  className={`desktop-nav-btn ${activeTab === item.id ? 'active' : ''}`}
+                  onClick={() => setActiveTab(item.id)}
+                >
+                  {item.icon}
+                  <span>{item.label}</span>
+                  {badgeCount > 0 && (
+                    <span
+                      className="apple-badge badge-orange tabular"
+                      style={{
+                        padding: '0px 5px',
+                        fontSize: 10,
+                        lineHeight: '16px',
+                      }}
+                    >
+                      {badgeCount}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
           </nav>
 
           <div className="navbar-actions">
@@ -311,6 +334,44 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             >
               {theme === 'light' ? <Moon size={16} /> : <Sun size={16} />}
             </button>
+
+            {isCloudSyncEnabled && (
+              <button
+                id="cloud-refresh-btn"
+                type="button"
+                className="apple-icon-btn"
+                disabled={syncStatus === 'syncing'}
+                onClick={() => void refreshFromCloud()}
+                title={
+                  syncStatus === 'syncing'
+                    ? '雲端同步中…'
+                    : syncStatus === 'error'
+                      ? '上次同步失敗，點擊重試'
+                      : lastSyncedAt
+                        ? `已同步（${new Date(lastSyncedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）· 點擊重新拉取`
+                        : '點擊從雲端拉取最新資料'
+                }
+                aria-label="重新同步雲端資料"
+                style={{
+                  color:
+                    syncStatus === 'error'
+                      ? 'var(--apple-red-text)'
+                      : syncStatus === 'synced'
+                        ? 'var(--apple-green-text)'
+                        : undefined,
+                }}
+              >
+                <RefreshCw
+                  size={15}
+                  style={{
+                    animation:
+                      syncStatus === 'syncing'
+                        ? 'spin 1s linear infinite'
+                        : undefined,
+                  }}
+                />
+              </button>
+            )}
 
             <button
               id="line-share-btn"
@@ -361,22 +422,100 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </div>
       </header>
 
-      <main className="app-main">{children}</main>
+      <main className="app-main">
+        {!whoAmIId && !dismissedWhoAmIHint && (
+          <div
+            className="apple-callout callout-blue"
+            style={{
+              marginBottom: 14,
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: 10,
+              padding: '10px 14px',
+            }}
+          >
+            <div className="flex-row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 13 }}>
+                👋 選擇「我是誰」即可顯示專屬乘車／分房／分隊摘要，並自動帶入報帳與認領身分：
+              </span>
+              <select
+                aria-label="快速選擇個人身分"
+                className="apple-select"
+                style={{ width: 'auto', fontSize: 12.5, padding: '3px 9px' }}
+                value=""
+                onChange={(e) => {
+                  if (e.target.value) setWhoAmIId(e.target.value);
+                }}
+              >
+                <option value="">選擇我的名字…</option>
+                {state.members.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="apple-icon-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => setDismissedWhoAmIHint(true)}
+              aria-label="關閉個人身分引導"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+        {children}
+      </main>
 
       {/* Mobile iOS Bottom Tab Bar */}
       <nav className="apple-bottom-tabbar" aria-label="手機底部導覽列">
-        {NAV_ITEMS.map((item) => (
-          <button
-            key={item.id}
-            id={`mobile-tab-${item.id}`}
-            type="button"
-            className={`mobile-tab-btn ${activeTab === item.id ? 'active' : ''}`}
-            onClick={() => setActiveTab(item.id)}
-          >
-            {item.icon}
-            <span>{item.shortLabel}</span>
-          </button>
-        ))}
+        {NAV_ITEMS.map((item) => {
+          const badgeCount = isAdmin
+            ? item.id === 'event'
+              ? pendingChecklistCount
+              : item.id === 'logistics'
+                ? pendingDutyCount
+                : 0
+            : 0;
+          return (
+            <button
+              key={item.id}
+              id={`mobile-tab-${item.id}`}
+              type="button"
+              className={`mobile-tab-btn ${activeTab === item.id ? 'active' : ''}`}
+              style={{ position: 'relative' }}
+              onClick={() => setActiveTab(item.id)}
+            >
+              {item.icon}
+              <span>{item.shortLabel}</span>
+              {badgeCount > 0 && (
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: 4,
+                    right: '22%',
+                    minWidth: 16,
+                    height: 16,
+                    borderRadius: 999,
+                    background: 'var(--apple-orange)',
+                    color: '#fff',
+                    fontSize: 10,
+                    fontWeight: 700,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    padding: '0 4px',
+                  }}
+                >
+                  {badgeCount}
+                </span>
+              )}
+            </button>
+          );
+        })}
       </nav>
 
       {/* Toast Feedback */}
@@ -424,10 +563,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               >
                 {(
                   [
-                    { key: 'user', title: '一般團員', sub: '免密碼瀏覽與報帳' },
+                    { key: 'user', title: '一般團員', sub: '唯讀瀏覽・報帳・登記申請' },
                     { key: 'driver', title: '車長', sub: '編輯分站與乘客' },
-                    { key: 'recorder', title: '紀錄員', sub: '分隊・現場計分' },
-                    { key: 'admin', title: '管理員', sub: '行程設定・全域管理' },
+                    { key: 'recorder', title: '紀錄員', sub: '現場報到・翻分計分' },
+                    { key: 'admin', title: '管理員', sub: '全域管理・分隊・審核' },
                   ] as Array<{ key: UserRole; title: string; sub: string }>
                 ).map((opt) => {
                   const active = selectedRoleTarget === opt.key;
@@ -486,10 +625,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       style={{ verticalAlign: '-1px', marginRight: 4 }}
                     />
                     {selectedRoleTarget === 'driver'
-                      ? '車長密碼（預設 0122）'
+                      ? '請輸入車長密碼'
                       : selectedRoleTarget === 'recorder'
-                        ? '紀錄員密碼（預設 1111）'
-                        : '管理員密碼（預設 2027）'}
+                        ? '請輸入紀錄員密碼'
+                        : '請輸入管理員密碼'}
                   </label>
                   <input
                     id="role-pin-input"
@@ -602,6 +741,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </label>
                   <input
                     id="pin-admin-edit"
+                    type="password"
                     className="apple-input tabular"
                     value={adminPinDraft}
                     onChange={(e) => setAdminPinDraft(e.target.value)}
@@ -613,6 +753,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </label>
                   <input
                     id="pin-driver-edit"
+                    type="password"
                     className="apple-input tabular"
                     value={driverPinDraft}
                     onChange={(e) => setDriverPinDraft(e.target.value)}
@@ -624,6 +765,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   </label>
                   <input
                     id="pin-recorder-edit"
+                    type="password"
                     className="apple-input tabular"
                     value={recorderPinDraft}
                     onChange={(e) => setRecorderPinDraft(e.target.value)}

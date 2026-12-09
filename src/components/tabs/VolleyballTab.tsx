@@ -6,23 +6,27 @@ import {
   Clock,
   Copy,
   Link2,
+  Lock,
   MonitorPlay,
   Plus,
   Shuffle,
   Sliders,
+  Sparkles,
   Trash2,
   Trophy,
   Unlink,
   Users,
 } from 'lucide-react';
-import { useTrip } from '../../context/TripContext';
+import { useTrip } from '../../context/useTrip';
 import type { RotationMode, TargetScoreOption } from '../../types/trip';
 import {
+  computeMaxFitRounds,
   deriveLeaderboardStats,
   estimateSessionSchedule,
   getRoundKeys,
   getRoundLabel,
   getTeamKeys,
+  MAX_ROUNDS_COUNT,
   TEAM_COLORS,
 } from '../../utils/volleyballEngine';
 
@@ -130,7 +134,15 @@ export function VolleyballTab() {
     ? selectedRound
     : (roundKeys[0] ?? 'R1');
   const teamKeys = getTeamKeys(session.teamCount);
-  const canEditVb = canRecordMatches || isAdmin;
+  const maxFitRounds = computeMaxFitRounds(session);
+
+  const handleRoundsCountChange = (nextVal: number) => {
+    const clamped = Math.max(
+      1,
+      Math.min(MAX_ROUNDS_COUNT, Math.round(nextVal) || 1),
+    );
+    updateVolleyballSession(session.id, { roundsCount: clamped });
+  };
 
   const copyDraftAnnouncement = async () => {
     const lines = [
@@ -195,7 +207,7 @@ export function VolleyballTab() {
         <div>
           <h2 className="section-title">排球多輪分隊・時間預估・賽事戰情</h2>
           <p className="section-subtitle">
-            支援 21 人制（場上 7v7＋場邊 1 隊 7 人三隊輪打）、25/20 分制時間預估、現場全螢幕翻分板與勝場排行
+            支援 21 人制（場上 7v7＋場邊 1 隊 7 人三隊輪打）、自由填入輪數、25/20 分制時間預估與勝場排行
           </p>
         </div>
 
@@ -206,9 +218,9 @@ export function VolleyballTab() {
             className="btn-apple btn-primary"
             onClick={() => openCourtMode(session.id)}
           >
-            <MonitorPlay size={16} /> 📺 開啟現場模式（報到／大字分隊／計分板）
+            <MonitorPlay size={16} /> 📺 開啟現場模式（大字分隊／計分板）
           </button>
-          {canEditVb && (
+          {isAdmin && (
             <button
               type="button"
               className="btn-apple btn-tinted"
@@ -287,6 +299,11 @@ export function VolleyballTab() {
                 </span>
               </span>
               <div className="flex-row">
+                {!isAdmin && (
+                  <span className="apple-badge badge-neutral">
+                    <Lock size={11} /> 唯讀（僅管理員可修改賽制與重分）
+                  </span>
+                )}
                 <button
                   type="button"
                   className="btn-apple btn-secondary btn-sm"
@@ -321,23 +338,74 @@ export function VolleyballTab() {
             {/* Format Controls Grid */}
             <div className="grid-3" style={{ marginBottom: 14 }}>
               <div className="apple-field">
-                <label className="apple-label">分幾輪比賽（每輪打完換隊友）</label>
-                <div className="apple-segmented">
-                  {[1, 2, 3, 4, 5, 6].map((rc) => (
+                <label className="apple-label" htmlFor="vb-rounds-input">
+                  分幾輪比賽（可自由填入 1–{MAX_ROUNDS_COUNT} 輪）
+                </label>
+                {isAdmin ? (
+                  <div className="flex-row" style={{ gap: 6, flexWrap: 'wrap' }}>
                     <button
-                      key={rc}
                       type="button"
-                      className={`apple-segment-btn tabular ${
-                        session.roundsCount === rc ? 'active' : ''
-                      }`}
+                      className="btn-apple btn-secondary btn-sm tabular"
+                      disabled={session.roundsCount <= 1}
                       onClick={() =>
-                        updateVolleyballSession(session.id, { roundsCount: rc })
+                        handleRoundsCountChange(session.roundsCount - 1)
                       }
+                      aria-label="減少一輪"
                     >
-                      {rc} 輪
+                      −
                     </button>
-                  ))}
-                </div>
+                    <input
+                      id="vb-rounds-input"
+                      type="number"
+                      min={1}
+                      max={MAX_ROUNDS_COUNT}
+                      className="apple-input tabular"
+                      style={{
+                        width: 72,
+                        textAlign: 'center',
+                        fontWeight: 700,
+                        padding: '5px 8px',
+                      }}
+                      value={session.roundsCount}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        if (!Number.isNaN(val) && val >= 1) {
+                          handleRoundsCountChange(val);
+                        }
+                      }}
+                    />
+                    <span className="muted" style={{ fontSize: 13 }}>
+                      輪
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-apple btn-secondary btn-sm tabular"
+                      disabled={session.roundsCount >= MAX_ROUNDS_COUNT}
+                      onClick={() =>
+                        handleRoundsCountChange(session.roundsCount + 1)
+                      }
+                      aria-label="增加一輪"
+                    >
+                      +
+                    </button>
+                    {maxFitRounds !== session.roundsCount && (
+                      <button
+                        type="button"
+                        className="btn-apple btn-tinted btn-sm tabular"
+                        onClick={() => handleRoundsCountChange(maxFitRounds)}
+                        title="依包場總時間自動計算最多可排輪數"
+                      >
+                        <Sparkles size={12} /> 排滿 ({maxFitRounds}輪)
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex-row" style={{ gap: 6 }}>
+                    <span className="apple-badge badge-blue tabular">
+                      共 {session.roundsCount} 輪（{timeEst.totalGames} 場）
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div className="apple-field">
@@ -355,6 +423,7 @@ export function VolleyballTab() {
                     <button
                       key={opt.count}
                       type="button"
+                      disabled={!isAdmin}
                       className={`apple-segment-btn ${
                         session.teamCount === opt.count ? 'active' : ''
                       }`}
@@ -381,6 +450,7 @@ export function VolleyballTab() {
                 <div className="apple-segmented">
                   <button
                     type="button"
+                    disabled={!isAdmin}
                     className={`apple-segment-btn ${
                       session.rotationMode === 'round_robin' ? 'active' : ''
                     }`}
@@ -394,6 +464,7 @@ export function VolleyballTab() {
                   </button>
                   <button
                     type="button"
+                    disabled={!isAdmin}
                     className={`apple-segment-btn ${
                       session.rotationMode === 'single_match' ? 'active' : ''
                     }`}
@@ -417,6 +488,7 @@ export function VolleyballTab() {
                 <div className="apple-segmented">
                   <button
                     type="button"
+                    disabled={!isAdmin}
                     className={`apple-segment-btn tabular ${
                       session.targetScore === 25 ? 'active' : ''
                     }`}
@@ -428,6 +500,7 @@ export function VolleyballTab() {
                   </button>
                   <button
                     type="button"
+                    disabled={!isAdmin}
                     className={`apple-segment-btn tabular ${
                       session.targetScore === 20 ? 'active' : ''
                     }`}
@@ -447,6 +520,7 @@ export function VolleyballTab() {
                     <button
                       key={bm}
                       type="button"
+                      disabled={!isAdmin}
                       className={`apple-segment-btn tabular ${
                         session.roundBreakMinutes === bm ? 'active' : ''
                       }`}
@@ -505,7 +579,7 @@ export function VolleyballTab() {
               >
                 {timeEst.isOvertime
                   ? `⚠️ 超時 ${Math.abs(timeEst.remainingBufferMinutes)} 分鐘（建議改 20 分制或減輪）`
-                  : `充裕！尚餘 ${timeEst.remainingBufferMinutes} 分鐘熱身／加場時間`}
+                  : `充裕！尚餘 ${timeEst.remainingBufferMinutes} 分鐘熱身／場復緩衝`}
               </span>
             </div>
 
@@ -521,7 +595,11 @@ export function VolleyballTab() {
               >
                 <div className="flex-between" style={{ marginBottom: 8 }}>
                   <strong style={{ fontSize: 13.5 }}>
-                    勾選本場次參與球員（目前 {session.attendeeIds.length} 人，更改後請點「智慧平衡重分」）
+                    本場次參與球員（目前 {session.attendeeIds.length} 人
+                    {isAdmin
+                      ? '，更改後請點「智慧平衡重分」'
+                      : '，僅管理員可調整名單'}
+                    ）
                   </strong>
                   <span className="muted" style={{ fontSize: 12 }}>
                     21 人全選即為標準 7+7+7 三隊輪打
@@ -534,9 +612,11 @@ export function VolleyballTab() {
                       <button
                         key={m.id}
                         type="button"
+                        disabled={!isAdmin}
                         className={`btn-apple btn-sm ${
                           checked ? 'btn-primary' : 'btn-secondary'
                         }`}
+                        style={{ opacity: !isAdmin && !checked ? 0.5 : 1 }}
                         onClick={() => toggleSessionAttendee(session.id, m.id)}
                       >
                         {checked && <Check size={12} />}
@@ -562,53 +642,60 @@ export function VolleyballTab() {
                   <strong style={{ fontSize: 13.5 }}>
                     分隊綁定／互斥規則（演算法重分時自動遵守）
                   </strong>
+                  {!isAdmin && (
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      僅管理員可新增或修改規則
+                    </span>
+                  )}
                 </div>
 
-                <div className="flex-row" style={{ marginBottom: 10 }}>
-                  <select
-                    className="apple-select"
-                    style={{ width: 'auto' }}
-                    value={ruleType}
-                    onChange={(e) =>
-                      setRuleType(e.target.value as 'bind' | 'separate')
-                    }
-                  >
-                    <option value="bind">🔗 綁定同隊</option>
-                    <option value="separate">⚡ 互斥分開</option>
-                  </select>
-                  <select
-                    className="apple-select"
-                    style={{ width: 'auto' }}
-                    value={ruleP1}
-                    onChange={(e) => setRuleP1(e.target.value)}
-                  >
-                    {state.members.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                  <span className="muted">與</span>
-                  <select
-                    className="apple-select"
-                    style={{ width: 'auto' }}
-                    value={ruleP2}
-                    onChange={(e) => setRuleP2(e.target.value)}
-                  >
-                    {state.members.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </select>
-                  <button
-                    type="button"
-                    className="btn-apple btn-primary btn-sm"
-                    onClick={handleCreateRule}
-                  >
-                    <Plus size={13} /> 新增規則
-                  </button>
-                </div>
+                {isAdmin && (
+                  <div className="flex-row" style={{ marginBottom: 10 }}>
+                    <select
+                      className="apple-select"
+                      style={{ width: 'auto' }}
+                      value={ruleType}
+                      onChange={(e) =>
+                        setRuleType(e.target.value as 'bind' | 'separate')
+                      }
+                    >
+                      <option value="bind">🔗 綁定同隊</option>
+                      <option value="separate">⚡ 互斥分開</option>
+                    </select>
+                    <select
+                      className="apple-select"
+                      style={{ width: 'auto' }}
+                      value={ruleP1}
+                      onChange={(e) => setRuleP1(e.target.value)}
+                    >
+                      {state.members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                    <span className="muted">與</span>
+                    <select
+                      className="apple-select"
+                      style={{ width: 'auto' }}
+                      value={ruleP2}
+                      onChange={(e) => setRuleP2(e.target.value)}
+                    >
+                      {state.members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="btn-apple btn-primary btn-sm"
+                      onClick={handleCreateRule}
+                    >
+                      <Plus size={13} /> 新增規則
+                    </button>
+                  </div>
+                )}
 
                 {state.draftRules.length === 0 ? (
                   <div className="muted" style={{ fontSize: 12.5 }}>
@@ -634,30 +721,35 @@ export function VolleyballTab() {
                         >
                           <button
                             type="button"
+                            disabled={!isAdmin}
                             style={{
                               border: 'none',
                               background: 'none',
-                              cursor: 'pointer',
+                              cursor: isAdmin ? 'pointer' : 'default',
                               padding: 0,
                               fontWeight: 700,
+                              color: 'inherit',
                             }}
                             onClick={() => toggleDraftRule(r.id)}
                           >
                             {r.type === 'bind' ? <Link2 size={11} /> : <Unlink size={11} />}{' '}
                             {names} {r.active ? '' : '(停用)'}
                           </button>
-                          <button
-                            type="button"
-                            style={{
-                              border: 'none',
-                              background: 'none',
-                              cursor: 'pointer',
-                              padding: 0,
-                            }}
-                            onClick={() => deleteDraftRule(r.id)}
-                          >
-                            ×
-                          </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              style={{
+                                border: 'none',
+                                background: 'none',
+                                cursor: 'pointer',
+                                padding: 0,
+                                color: 'inherit',
+                              }}
+                              onClick={() => deleteDraftRule(r.id)}
+                            >
+                              ×
+                            </button>
+                          )}
                         </span>
                       );
                     })}
@@ -669,8 +761,14 @@ export function VolleyballTab() {
 
           {/* Multi-Round Draft Board */}
           <section className="apple-card" aria-label="多輪次分隊看板">
-            <div className="flex-between" style={{ marginBottom: 14 }}>
-              <div className="apple-segmented">
+            <div
+              className="flex-between"
+              style={{ marginBottom: 14, alignItems: 'flex-start', gap: 10 }}
+            >
+              <div
+                className="apple-segmented"
+                style={{ flexWrap: 'wrap', maxWidth: '100%' }}
+              >
                 {roundKeys.map((rk) => (
                   <button
                     key={rk}
@@ -686,23 +784,29 @@ export function VolleyballTab() {
               </div>
 
               <div className="flex-row">
-                <button
-                  type="button"
-                  className="btn-apple btn-primary btn-sm"
-                  onClick={() => runSessionAutoDraft(session.id, 'all', false)}
-                >
-                  <Shuffle size={14} /> 全輪次智慧平衡重分
-                </button>
-                {roundKeys.length > 1 && (
-                  <button
-                    type="button"
-                    className="btn-apple btn-tinted btn-sm"
-                    onClick={() =>
-                      runSessionAutoDraft(session.id, 'from_r2', false)
-                    }
-                  >
-                    鎖定 R1 重抽後續輪
-                  </button>
+                {isAdmin && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-apple btn-primary btn-sm"
+                      onClick={() =>
+                        runSessionAutoDraft(session.id, 'all', false)
+                      }
+                    >
+                      <Shuffle size={14} /> 全輪次智慧平衡重分
+                    </button>
+                    {roundKeys.length > 1 && (
+                      <button
+                        type="button"
+                        className="btn-apple btn-tinted btn-sm"
+                        onClick={() =>
+                          runSessionAutoDraft(session.id, 'from_r2', false)
+                        }
+                      >
+                        鎖定 R1 重抽後續輪
+                      </button>
+                    )}
+                  </>
                 )}
                 <button
                   type="button"
@@ -793,7 +897,7 @@ export function VolleyballTab() {
                               </span>
                             </div>
 
-                            {canEditVb && (
+                            {isAdmin && (
                               <select
                                 aria-label={`調整 ${m.name} 隊別`}
                                 className="apple-select"
@@ -926,58 +1030,66 @@ export function VolleyballTab() {
                         )}
                       </td>
                       <td>
-                        <div className="flex-row" style={{ gap: 6 }}>
-                          <input
-                            aria-label={`${slot.key} ${slot.teamA}隊分數`}
-                            type="number"
-                            min={0}
-                            max={60}
-                            className="apple-input tabular"
-                            style={{ width: 64, padding: '5px 8px' }}
-                            placeholder={slot.teamA}
-                            value={draft.a}
-                            onChange={(e) =>
-                              setScoreDrafts({
-                                ...scoreDrafts,
-                                [draftKey]: { ...draft, a: e.target.value },
-                              })
-                            }
-                          />
-                          <span>:</span>
-                          <input
-                            aria-label={`${slot.key} ${slot.teamB}隊分數`}
-                            type="number"
-                            min={0}
-                            max={60}
-                            className="apple-input tabular"
-                            style={{ width: 64, padding: '5px 8px' }}
-                            placeholder={slot.teamB}
-                            value={draft.b}
-                            onChange={(e) =>
-                              setScoreDrafts({
-                                ...scoreDrafts,
-                                [draftKey]: { ...draft, b: e.target.value },
-                              })
-                            }
-                          />
-                          <button
-                            type="button"
-                            className="btn-apple btn-tinted btn-sm"
-                            onClick={saveInlineScore}
-                          >
-                            儲存
-                          </button>
-                          {recorded && canEditVb && (
+                        {canRecordMatches ? (
+                          <div className="flex-row" style={{ gap: 6 }}>
+                            <input
+                              aria-label={`${slot.key} ${slot.teamA}隊分數`}
+                              type="number"
+                              min={0}
+                              max={60}
+                              className="apple-input tabular"
+                              style={{ width: 64, padding: '5px 8px' }}
+                              placeholder={slot.teamA}
+                              value={draft.a}
+                              onChange={(e) =>
+                                setScoreDrafts({
+                                  ...scoreDrafts,
+                                  [draftKey]: { ...draft, a: e.target.value },
+                                })
+                              }
+                            />
+                            <span>:</span>
+                            <input
+                              aria-label={`${slot.key} ${slot.teamB}隊分數`}
+                              type="number"
+                              min={0}
+                              max={60}
+                              className="apple-input tabular"
+                              style={{ width: 64, padding: '5px 8px' }}
+                              placeholder={slot.teamB}
+                              value={draft.b}
+                              onChange={(e) =>
+                                setScoreDrafts({
+                                  ...scoreDrafts,
+                                  [draftKey]: { ...draft, b: e.target.value },
+                                })
+                              }
+                            />
                             <button
                               type="button"
-                              className="btn-apple btn-danger-tinted btn-sm"
-                              onClick={() => deleteMatchRecord(recorded.id)}
-                              title="清除此場比分"
+                              className="btn-apple btn-tinted btn-sm"
+                              onClick={saveInlineScore}
                             >
-                              ×
+                              儲存
                             </button>
-                          )}
-                        </div>
+                            {recorded && (
+                              <button
+                                type="button"
+                                className="btn-apple btn-danger-tinted btn-sm"
+                                onClick={() => deleteMatchRecord(recorded.id)}
+                                title="清除此場比分"
+                              >
+                                ×
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="muted tabular" style={{ fontSize: 12.5 }}>
+                            {recorded
+                              ? `${recorded.scoreA} : ${recorded.scoreB}`
+                              : '僅管理員／紀錄員可登分'}
+                          </span>
+                        )}
                       </td>
                       <td>
                         {recorded ? (
@@ -1211,11 +1323,11 @@ export function VolleyballTab() {
 
               <div className="grid-3">
                 <div className="apple-field">
-                  <label className="apple-label">分幾輪</label>
+                  <label className="apple-label">分幾輪 (1–{MAX_ROUNDS_COUNT})</label>
                   <input
                     type="number"
                     min={1}
-                    max={8}
+                    max={MAX_ROUNDS_COUNT}
                     className="apple-input tabular"
                     value={newSess.roundsCount}
                     onChange={(e) =>

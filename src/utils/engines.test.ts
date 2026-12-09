@@ -7,8 +7,11 @@ import {
   summarizeReimbursements,
 } from './reimbursementEngine';
 import {
+  computeMaxFitRounds,
   deriveLeaderboardStats,
   estimateSessionSchedule,
+  getRoundKeys,
+  getRoundLabel,
   optimizeMultiRoundDraft,
   parseClockToMinutes,
 } from './volleyballEngine';
@@ -240,5 +243,31 @@ describe('2027 Winter Volleyball TC v2 Core Engines', () => {
     const csv = buildReimbursementsCsv(state.members, entries);
     expect(csv).toContain('好市多酒水冰塊採買');
     expect(csv).toContain('馬哥');
+  });
+
+  it('schedules D2 9-hour 7v7 session to 8 full rounds running past midnight (00:05) and supports custom round counts up to 30', () => {
+    const state = createInitialTripState();
+    const d2 = state.volleyballSessions.find((s) => s.id === 's-d2-alcohol')!;
+    expect(d2.roundsCount).toBe(8);
+    expect(Object.keys(d2.drafts)).toHaveLength(8);
+
+    const est = estimateSessionSchedule(d2);
+    expect(est.totalGames).toBe(24);
+    expect(est.estimatedPlayMinutes).toBe(515);
+    expect(est.estimatedEndClock).toBe('00:05');
+    expect(est.isOvertime).toBe(false);
+    expect(est.remainingBufferMinutes).toBe(25);
+
+    expect(computeMaxFitRounds(d2)).toBe(8);
+    expect(getRoundKeys(12)).toHaveLength(12);
+    expect(getRoundLabel('R12')).toBe('第 12 輪');
+    expect(getRoundKeys(50)).toHaveLength(30);
+  });
+
+  it('includes both cardboard boxes and black trash bags in the VolleyZone checklist', () => {
+    const state = createInitialTripState();
+    const texts = state.eventPlan.checklist.map((c) => c.text).join(' ');
+    expect(texts).toContain('紙箱');
+    expect(texts).toContain('垃圾袋');
   });
 });

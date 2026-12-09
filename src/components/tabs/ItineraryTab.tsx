@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useTrip } from '../../context/TripContext';
+import { useTrip } from '../../context/useTrip';
 import type { CarLeg } from '../../types/trip';
 import {
   buildGoogleCalendarUrl,

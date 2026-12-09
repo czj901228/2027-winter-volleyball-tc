@@ -1,11 +1,4 @@
-import React, {
-  createContext,
-  useCallback,
-  useContext,
-  useEffect,
-  useRef,
-  useState,
-} from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   CAR_COLORS,
   createInitialTripState,
@@ -53,135 +46,7 @@ import {
   getTeamKeys,
   optimizeMultiRoundDraft,
 } from '../utils/volleyballEngine';
-
-export interface TripContextValue {
-  state: TripState;
-  activeTab: AppTab;
-  setActiveTab: (tab: AppTab) => void;
-  focusedSessionId: string;
-  setFocusedSessionId: (id: string) => void;
-  courtModeSessionId: string | null;
-  openCourtMode: (sessionId: string) => void;
-  closeCourtMode: () => void;
-  focusedMapLeg: CarLeg;
-  setFocusedMapLeg: (leg: CarLeg) => void;
-  theme: 'light' | 'dark';
-  toggleTheme: () => void;
-  whoAmIId: string;
-  setWhoAmIId: (id: string) => void;
-
-  // 4-Role permission system
-  role: UserRole;
-  isAdmin: boolean;
-  canEditCarpool: boolean;
-  canRecordMatches: boolean;
-  switchRole: (targetRole: UserRole, pin?: string) => boolean;
-
-  toastMessage: string | null;
-  showToast: (msg: string) => void;
-
-  // 1. 行程 (Admin)
-  updateItineraryChoices: (patch: Partial<ItineraryChoices>) => void;
-  updateItineraryOverride: (eventId: string, patch: CustomItineraryOverride) => void;
-  addExtraItineraryItem: (item: Omit<ExtraItineraryItem, 'id'>) => void;
-  deleteExtraItineraryItem: (id: string) => void;
-
-  // 2. 排球場次、分隊、現場模式與賽事紀錄
-  addVolleyballSession: (
-    session: Omit<VolleyballSession, 'id' | 'drafts' | 'arrivedIds'>,
-  ) => void;
-  updateVolleyballSession: (
-    sessionId: string,
-    patch: Partial<VolleyballSession>,
-  ) => void;
-  deleteVolleyballSession: (sessionId: string) => void;
-  toggleSessionAttendee: (sessionId: string, memberId: string) => void;
-  toggleSessionCheckIn: (sessionId: string, memberId: string) => void;
-  setAllSessionCheckIn: (sessionId: string, arrived: boolean) => void;
-  runSessionAutoDraft: (
-    sessionId: string,
-    scope: 'all' | 'from_r2' | string,
-    useCheckedInOnly?: boolean,
-  ) => void;
-  movePlayerInDraft: (
-    sessionId: string,
-    roundKey: string,
-    memberId: string,
-    targetTeamKey: string,
-  ) => void;
-  addDraftRule: (rule: Omit<DraftRule, 'id'>) => void;
-  toggleDraftRule: (ruleId: string) => void;
-  deleteDraftRule: (ruleId: string) => void;
-  upsertMatchRecord: (
-    record: Omit<MatchRecord, 'id' | 'completedAt'> & { id?: string },
-  ) => void;
-  deleteMatchRecord: (matchId: string) => void;
-
-  // 3. 活動企劃 (EventHub)
-  updateEventPlan: (patch: Partial<SpecialEventPlan>) => void;
-  toggleEventChecklist: (itemId: string) => void;
-  adjustEventDelay: (deltaMin: number) => void;
-
-  // 4. 分車地圖、分站載人與車長名單編輯 (Driver + Admin)
-  updateCar: (leg: CarLeg, carId: string, patch: Partial<CarAssignment>) => void;
-  addCar: (leg: CarLeg) => void;
-  deleteCar: (leg: CarLeg, carId: string) => void;
-  setCarDriver: (leg: CarLeg, carId: string, driverId: string | null) => void;
-  addCarStop: (
-    leg: CarLeg,
-    carId: string,
-    stop?: Partial<CarPickupStop>,
-  ) => void;
-  updateCarStop: (
-    leg: CarLeg,
-    carId: string,
-    stopId: string,
-    patch: Partial<CarPickupStop>,
-  ) => void;
-  reorderCarStop: (
-    leg: CarLeg,
-    carId: string,
-    stopId: string,
-    direction: 'up' | 'down',
-  ) => void;
-  deleteCarStop: (leg: CarLeg, carId: string, stopId: string) => void;
-  assignPassengerToStop: (
-    leg: CarLeg,
-    memberId: string,
-    targetCarId: string | null,
-    targetStopId?: string,
-  ) => void;
-  copyOutboundToReturn: () => void;
-  resetCarsToSuggested: () => void;
-
-  // 5. 後勤：簡化版報帳、分房、時段分工、人員管理
-  addReimbursement: (
-    entry: Omit<ReimbursementEntry, 'id' | 'createdAt' | 'settledByTreasurer'>,
-  ) => void;
-  toggleReimbursementSettled: (id: string) => void;
-  deleteReimbursement: (id: string) => void;
-  addRoom: () => void;
-  updateRoom: (roomId: string, patch: Partial<RoomItem>) => void;
-  deleteRoom: (roomId: string) => void;
-  assignMemberToRoom: (memberId: string, targetRoomId: string | null) => void;
-  addDutyGroup: () => void;
-  updateDutyGroup: (dutyId: string, patch: Partial<DutyGroup>) => void;
-  deleteDutyGroup: (dutyId: string) => void;
-  toggleMemberInDuty: (dutyId: string, memberId: string) => void;
-  addMember: (member: Omit<Member, 'id'>) => void;
-  updateMember: (id: string, patch: Partial<Member>) => void;
-  deleteMember: (id: string) => void;
-
-  // 系統設定與備份
-  updateRolePins: (patch: Partial<RolePins>) => void;
-  setGasWebAppUrl: (url: string) => void;
-  pullFromGas: () => Promise<void>;
-  pushToGasNow: () => Promise<void>;
-  importStateJson: (jsonText: string) => void;
-  resetAllToDefaults: () => void;
-}
-
-const TripContext = createContext<TripContextValue | null>(null);
+import { type SyncStatus, TripContext } from './useTrip';
 
 export function TripProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<TripState>(() => loadLocalTripState());
@@ -199,13 +64,20 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const [whoAmIId, setWhoAmIState] = useState<string>(() => loadWhoAmI());
   const [role, setRole] = useState<UserRole>('user');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
+    isRunningInGasIframe() ? 'syncing' : 'idle',
+  );
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
 
   const isAdmin = role === 'admin';
   const canEditCarpool = role === 'driver' || role === 'admin';
   const canRecordMatches = role === 'recorder' || role === 'admin';
+  const inGasIframe = isRunningInGasIframe();
+  const isCloudSyncEnabled = inGasIframe || Boolean(state.gasWebAppUrl.trim());
 
   const gasHydratedRef = useRef(false);
   const gasDirtyRef = useRef(false);
+  const lastCloudUpdatedRef = useRef<string>(state.lastUpdated);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -214,7 +86,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
 
   // 若部署在 Google Apps Script 網頁應用程式內，啟動時自動從 Google Sheets 拉取最新狀態
   useEffect(() => {
-    if (!isRunningInGasIframe()) {
+    if (!inGasIframe) {
       gasHydratedRef.current = true;
       return;
     }
@@ -222,32 +94,48 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     void fetchStateFromGasNative()
       .then((cloud) => {
         if (!cancelled && cloud) {
+          lastCloudUpdatedRef.current = cloud.lastUpdated;
           setState(cloud);
+          setLastSyncedAt(new Date().toISOString());
         }
+        if (!cancelled) setSyncStatus('synced');
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) setSyncStatus('error');
+      })
       .finally(() => {
         if (!cancelled) gasHydratedRef.current = true;
       });
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [inGasIframe]);
 
   useEffect(() => {
     saveLocalTripState(state);
-    if (
-      !isRunningInGasIframe() ||
-      !gasHydratedRef.current ||
-      !gasDirtyRef.current
-    ) {
+    if (!inGasIframe || !gasHydratedRef.current || !gasDirtyRef.current) {
       return;
     }
     const timer = window.setTimeout(() => {
-      void pushStateToGasNative(state).catch(() => {});
+      setSyncStatus('syncing');
+      void pushStateToGasNative(state, lastCloudUpdatedRef.current)
+        .then((res) => {
+          gasDirtyRef.current = false;
+          if (res?.savedAt) {
+            lastCloudUpdatedRef.current = res.savedAt;
+          }
+          if (res?.merged && res.state) {
+            setState(res.state);
+          }
+          setLastSyncedAt(new Date().toISOString());
+          setSyncStatus('synced');
+        })
+        .catch(() => {
+          setSyncStatus('error');
+        });
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [state]);
+  }, [inGasIframe, state]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -378,6 +266,10 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
      ========================================= */
   const addVolleyballSession = useCallback(
     (session: Omit<VolleyballSession, 'id' | 'drafts' | 'arrivedIds'>) => {
+      if (!isAdmin) {
+        showToast('僅管理員可新增排球場次');
+        return;
+      }
       const id = `s-${Date.now().toString(36)}`;
       mutate((prev) => {
         const roundKeys = getRoundKeys(session.roundsCount);
@@ -402,11 +294,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       setFocusedSessionId(id);
       showToast(`已建立排球場次：${session.title}`);
     },
-    [mutate, showToast],
+    [isAdmin, mutate, showToast],
   );
 
   const updateVolleyballSession = useCallback(
     (sessionId: string, patch: Partial<VolleyballSession>) => {
+      if (!isAdmin) {
+        showToast('僅管理員可修改排球賽制與輪數');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         volleyballSessions: prev.volleyballSessions.map((s) => {
@@ -461,11 +357,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
     },
-    [mutate],
+    [isAdmin, mutate, showToast],
   );
 
   const deleteVolleyballSession = useCallback(
     (sessionId: string) => {
+      if (!isAdmin) {
+        showToast('僅管理員可刪除排球場次');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         volleyballSessions: prev.volleyballSessions.filter(
@@ -477,11 +377,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       }));
       showToast('已刪除排球場次');
     },
-    [mutate, showToast],
+    [isAdmin, mutate, showToast],
   );
 
   const toggleSessionAttendee = useCallback(
     (sessionId: string, memberId: string) => {
+      if (!isAdmin) {
+        showToast('僅管理員可調整出席人員');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         volleyballSessions: prev.volleyballSessions.map((s) => {
@@ -497,11 +401,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
     },
-    [mutate],
+    [isAdmin, mutate, showToast],
   );
 
   const toggleSessionCheckIn = useCallback(
     (sessionId: string, memberId: string) => {
+      if (!canRecordMatches) {
+        showToast('僅管理員或紀錄員可操作現場報到');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         volleyballSessions: prev.volleyballSessions.map((s) => {
@@ -518,11 +426,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
     },
-    [mutate],
+    [canRecordMatches, mutate, showToast],
   );
 
   const setAllSessionCheckIn = useCallback(
     (sessionId: string, arrived: boolean) => {
+      if (!canRecordMatches) {
+        showToast('僅管理員或紀錄員可操作現場報到');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         volleyballSessions: prev.volleyballSessions.map((s) =>
@@ -532,7 +444,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
     },
-    [mutate],
+    [canRecordMatches, mutate, showToast],
   );
 
   const runSessionAutoDraft = useCallback(
@@ -541,60 +453,75 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       scope: 'all' | 'from_r2' | string,
       useCheckedInOnly = false,
     ) => {
-      let repeatInfo = 0;
-      mutate((prev) => {
-        const lb = deriveLeaderboardStats(
-          prev.members,
-          prev.volleyballSessions,
-          prev.volleyballMatches,
-        );
-        const winRates: Record<string, number> = {};
-        lb.forEach((row) => {
-          if (row.winRate !== null && row.gamesPlayed >= 2) {
-            winRates[row.memberId] = row.winRate / 100;
+      if (!isAdmin) {
+        showToast('僅管理員可進行排球重分與重抽');
+        return;
+      }
+      const targetSession = state.volleyballSessions.find(
+        (s) => s.id === sessionId,
+      );
+      if (!targetSession) return;
+
+      const lb = deriveLeaderboardStats(
+        state.members,
+        state.volleyballSessions,
+        state.volleyballMatches,
+      );
+      const winRates: Record<string, number> = {};
+      lb.forEach((row) => {
+        if (row.winRate !== null && row.gamesPlayed >= 2) {
+          winRates[row.memberId] = row.winRate / 100;
+        }
+      });
+
+      const roundKeys = getRoundKeys(targetSession.roundsCount);
+      const pool =
+        useCheckedInOnly && targetSession.arrivedIds.length >= targetSession.teamCount
+          ? targetSession.arrivedIds
+          : targetSession.attendeeIds;
+
+      let freeRoundKeys = roundKeys;
+      const fixedRounds: typeof targetSession.drafts = {};
+      if (scope === 'from_r2' && roundKeys.length > 1) {
+        freeRoundKeys = roundKeys.slice(1);
+        if (targetSession.drafts.R1) fixedRounds.R1 = targetSession.drafts.R1;
+      } else if (scope !== 'all' && roundKeys.includes(scope)) {
+        freeRoundKeys = [scope];
+        roundKeys.forEach((rk) => {
+          if (rk !== scope && targetSession.drafts[rk]) {
+            fixedRounds[rk] = targetSession.drafts[rk];
           }
         });
+      }
 
-        return {
-          ...prev,
-          volleyballSessions: prev.volleyballSessions.map((s) => {
-            if (s.id !== sessionId) return s;
-            const roundKeys = getRoundKeys(s.roundsCount);
-            const pool =
-              useCheckedInOnly && s.arrivedIds.length >= s.teamCount
-                ? s.arrivedIds
-                : s.attendeeIds;
-
-            let freeRoundKeys = roundKeys;
-            const fixedRounds: typeof s.drafts = {};
-            if (scope === 'from_r2' && roundKeys.length > 1) {
-              freeRoundKeys = roundKeys.slice(1);
-              if (s.drafts.R1) fixedRounds.R1 = s.drafts.R1;
-            } else if (scope !== 'all' && roundKeys.includes(scope)) {
-              freeRoundKeys = [scope];
-              roundKeys.forEach((rk) => {
-                if (rk !== scope && s.drafts[rk]) fixedRounds[rk] = s.drafts[rk];
-              });
-            }
-
-            const res = optimizeMultiRoundDraft({
-              attendeeIds: pool,
-              teamCount: s.teamCount,
-              freeRoundKeys,
-              fixedRounds,
-              members: prev.members,
-              rules: prev.draftRules,
-              playerWinRates: winRates,
-              iterations: 4800,
-            });
-            repeatInfo = res.repeatPairsCount;
-            return { ...s, drafts: res.drafts };
-          }),
-        };
+      const res = optimizeMultiRoundDraft({
+        attendeeIds: pool,
+        teamCount: targetSession.teamCount,
+        freeRoundKeys,
+        fixedRounds,
+        members: state.members,
+        rules: state.draftRules,
+        playerWinRates: winRates,
+        iterations: 4800,
       });
-      showToast(`已完成智慧平衡分隊（跨輪重複同隊組數：${repeatInfo}）`);
+
+      mutate((prev) => ({
+        ...prev,
+        volleyballSessions: prev.volleyballSessions.map((s) =>
+          s.id === sessionId ? { ...s, drafts: res.drafts } : s,
+        ),
+      }));
+      showToast(`已完成智慧平衡分隊（跨輪重複同隊組數：${res.repeatPairsCount}）`);
     },
-    [mutate, showToast],
+    [
+      isAdmin,
+      mutate,
+      showToast,
+      state.draftRules,
+      state.members,
+      state.volleyballMatches,
+      state.volleyballSessions,
+    ],
   );
 
   const movePlayerInDraft = useCallback(
@@ -604,6 +531,10 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       memberId: string,
       targetTeamKey: string,
     ) => {
+      if (!isAdmin) {
+        showToast('僅管理員可手動調整分隊名單');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         volleyballSessions: prev.volleyballSessions.map((s) => {
@@ -626,11 +557,15 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         }),
       }));
     },
-    [mutate],
+    [isAdmin, mutate, showToast],
   );
 
   const addDraftRule = useCallback(
     (rule: Omit<DraftRule, 'id'>) => {
+      if (!isAdmin) {
+        showToast('僅管理員可編輯分隊規則');
+        return;
+      }
       const id = `rule-${Date.now().toString(36)}`;
       mutate((prev) => ({
         ...prev,
@@ -640,11 +575,12 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         rule.type === 'bind' ? '已新增綁定同隊規則' : '已新增互斥分開規則',
       );
     },
-    [mutate, showToast],
+    [isAdmin, mutate, showToast],
   );
 
   const toggleDraftRule = useCallback(
     (ruleId: string) => {
+      if (!isAdmin) return;
       mutate((prev) => ({
         ...prev,
         draftRules: prev.draftRules.map((r) =>
@@ -652,42 +588,50 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         ),
       }));
     },
-    [mutate],
+    [isAdmin, mutate],
   );
 
   const deleteDraftRule = useCallback(
     (ruleId: string) => {
+      if (!isAdmin) return;
       mutate((prev) => ({
         ...prev,
         draftRules: prev.draftRules.filter((r) => r.id !== ruleId),
       }));
     },
-    [mutate],
+    [isAdmin, mutate],
   );
 
   const upsertMatchRecord = useCallback(
     (record: Omit<MatchRecord, 'id' | 'completedAt'> & { id?: string }) => {
+      if (!canRecordMatches) {
+        showToast('僅管理員或紀錄員可登錄比分');
+        return;
+      }
       const completedAt = new Date().toISOString();
-      let savedMatch: MatchRecord | null = null;
+      const existing = state.volleyballMatches.find(
+        (m) =>
+          (record.id && m.id === record.id) ||
+          (m.sessionId === record.sessionId &&
+            m.roundKey === record.roundKey &&
+            m.gameNum === record.gameNum),
+      );
+      const nextEntry: MatchRecord = {
+        ...record,
+        id:
+          existing?.id ??
+          `match-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        completedAt,
+      };
+
       mutate((prev) => {
         const existingIdx = prev.volleyballMatches.findIndex(
           (m) =>
-            (record.id && m.id === record.id) ||
+            m.id === nextEntry.id ||
             (m.sessionId === record.sessionId &&
               m.roundKey === record.roundKey &&
               m.gameNum === record.gameNum),
         );
-
-        const nextEntry: MatchRecord = {
-          ...record,
-          id:
-            existingIdx >= 0
-              ? prev.volleyballMatches[existingIdx].id
-              : `match-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-          completedAt,
-        };
-        savedMatch = nextEntry;
-
         const nextMatches = [...prev.volleyballMatches];
         if (existingIdx >= 0) {
           nextMatches[existingIdx] = nextEntry;
@@ -700,25 +644,29 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         };
       });
 
-      if (savedMatch && state.gasWebAppUrl) {
-        void appendMatchToGas(state.gasWebAppUrl, savedMatch).catch(() => {});
+      if (state.gasWebAppUrl) {
+        void appendMatchToGas(state.gasWebAppUrl, nextEntry).catch(() => {});
       }
       showToast(
         `已儲存比分：${record.roundKey} 第${record.gameNum}場 (${record.teamA} ${record.scoreA} : ${record.scoreB} ${record.teamB})`,
       );
     },
-    [mutate, showToast, state.gasWebAppUrl],
+    [canRecordMatches, mutate, showToast, state.gasWebAppUrl, state.volleyballMatches],
   );
 
   const deleteMatchRecord = useCallback(
     (matchId: string) => {
+      if (!canRecordMatches) {
+        showToast('僅管理員或紀錄員可刪除賽事紀錄');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         volleyballMatches: prev.volleyballMatches.filter((m) => m.id !== matchId),
       }));
       showToast('已刪除此場賽事紀錄');
     },
-    [mutate, showToast],
+    [canRecordMatches, mutate, showToast],
   );
 
   /* =========================================
@@ -726,16 +674,24 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
      ========================================= */
   const updateEventPlan = useCallback(
     (patch: Partial<SpecialEventPlan>) => {
+      if (!canRecordMatches) {
+        showToast('僅管理員或紀錄員可更新活動企劃');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         eventPlan: { ...prev.eventPlan, ...patch },
       }));
     },
-    [mutate],
+    [canRecordMatches, mutate, showToast],
   );
 
   const toggleEventChecklist = useCallback(
     (itemId: string) => {
+      if (!isAdmin) {
+        showToast('僅管理員可切換裝備備妥狀態');
+        return;
+      }
       mutate((prev) => ({
         ...prev,
         eventPlan: {
@@ -746,11 +702,260 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         },
       }));
     },
-    [mutate],
+    [isAdmin, mutate, showToast],
+  );
+
+  const requestClaimChecklistItem = useCallback(
+    (itemId: string, memberId: string, note = '') => {
+      if (!memberId) {
+        showToast('請先選擇您的名字再認領裝備');
+        return;
+      }
+      const cleanNote = note.trim();
+      if (isAdmin) {
+        mutate((prev) => ({
+          ...prev,
+          eventPlan: {
+            ...prev.eventPlan,
+            checklist: prev.eventPlan.checklist.map((c) => {
+              if (c.id !== itemId) return c;
+              const existing = c.claimedByMemberIds ?? [];
+              if (existing.includes(memberId)) return c;
+              return { ...c, claimedByMemberIds: [...existing, memberId] };
+            }),
+          },
+        }));
+        showToast('已直接指派攜帶負責人');
+        return;
+      }
+      mutate((prev) => ({
+        ...prev,
+        eventPlan: {
+          ...prev.eventPlan,
+          checklist: prev.eventPlan.checklist.map((c) => {
+            if (c.id !== itemId) return c;
+            const approved = c.claimedByMemberIds ?? [];
+            const pending = c.pendingClaims ?? [];
+            if (
+              approved.includes(memberId) ||
+              pending.some((p) => p.memberId === memberId)
+            ) {
+              return c;
+            }
+            return {
+              ...c,
+              pendingClaims: [
+                ...pending,
+                {
+                  id: `clm-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+                  memberId,
+                  note: cleanNote || undefined,
+                  requestedAt: new Date().toISOString(),
+                },
+              ],
+            };
+          }),
+        },
+      }));
+      showToast('已送出裝備認領申請，等待管理員審核');
+    },
+    [isAdmin, mutate, showToast],
+  );
+
+  const cancelChecklistClaimRequest = useCallback(
+    (itemId: string, requestId: string) => {
+      mutate((prev) => ({
+        ...prev,
+        eventPlan: {
+          ...prev.eventPlan,
+          checklist: prev.eventPlan.checklist.map((c) =>
+            c.id !== itemId
+              ? c
+              : {
+                  ...c,
+                  pendingClaims: (c.pendingClaims ?? []).filter(
+                    (p) => p.id !== requestId,
+                  ),
+                },
+          ),
+        },
+      }));
+      showToast('已取消認領申請');
+    },
+    [mutate, showToast],
+  );
+
+  const approveChecklistClaim = useCallback(
+    (itemId: string, requestId: string) => {
+      if (!isAdmin) return;
+      mutate((prev) => ({
+        ...prev,
+        eventPlan: {
+          ...prev.eventPlan,
+          checklist: prev.eventPlan.checklist.map((c) => {
+            if (c.id !== itemId) return c;
+            const req = (c.pendingClaims ?? []).find((p) => p.id === requestId);
+            if (!req) return c;
+            const approved = c.claimedByMemberIds ?? [];
+            return {
+              ...c,
+              claimedByMemberIds: approved.includes(req.memberId)
+                ? approved
+                : [...approved, req.memberId],
+              pendingClaims: (c.pendingClaims ?? []).filter(
+                (p) => p.id !== requestId,
+              ),
+            };
+          }),
+        },
+      }));
+      showToast('已核准裝備認領');
+    },
+    [isAdmin, mutate, showToast],
+  );
+
+  const rejectChecklistClaim = useCallback(
+    (itemId: string, requestId: string) => {
+      if (!isAdmin) return;
+      mutate((prev) => ({
+        ...prev,
+        eventPlan: {
+          ...prev.eventPlan,
+          checklist: prev.eventPlan.checklist.map((c) =>
+            c.id !== itemId
+              ? c
+              : {
+                  ...c,
+                  pendingClaims: (c.pendingClaims ?? []).filter(
+                    (p) => p.id !== requestId,
+                  ),
+                },
+          ),
+        },
+      }));
+      showToast('已婉拒裝備認領申請');
+    },
+    [isAdmin, mutate, showToast],
+  );
+
+  const removeChecklistClaimer = useCallback(
+    (itemId: string, memberId: string) => {
+      if (!isAdmin) return;
+      mutate((prev) => ({
+        ...prev,
+        eventPlan: {
+          ...prev.eventPlan,
+          checklist: prev.eventPlan.checklist.map((c) =>
+            c.id !== itemId
+              ? c
+              : {
+                  ...c,
+                  claimedByMemberIds: (c.claimedByMemberIds ?? []).filter(
+                    (id) => id !== memberId,
+                  ),
+                },
+          ),
+        },
+      }));
+    },
+    [isAdmin, mutate],
+  );
+
+  const proposeChecklistItem = useCallback(
+    (input: {
+      group: string;
+      text: string;
+      proposedByMemberId?: string;
+      alsoClaim?: boolean;
+    }) => {
+      const cleanText = input.text.trim();
+      const cleanGroup = input.group.trim() || '團員補充裝備';
+      if (!cleanText) return;
+      const id = `chk-${Date.now().toString(36)}`;
+      const claimerId = input.alsoClaim ? input.proposedByMemberId : undefined;
+      mutate((prev) => ({
+        ...prev,
+        eventPlan: {
+          ...prev.eventPlan,
+          checklist: [
+            ...prev.eventPlan.checklist,
+            {
+              id,
+              group: cleanGroup,
+              text: cleanText,
+              done: false,
+              approvalStatus: isAdmin ? 'approved' : 'pending',
+              proposedByMemberId: input.proposedByMemberId,
+              claimedByMemberIds: isAdmin && claimerId ? [claimerId] : [],
+              pendingClaims:
+                !isAdmin && claimerId
+                  ? [
+                      {
+                        id: `clm-${Date.now().toString(36)}`,
+                        memberId: claimerId,
+                        requestedAt: new Date().toISOString(),
+                      },
+                    ]
+                  : [],
+            },
+          ],
+        },
+      }));
+      showToast(
+        isAdmin
+          ? `已新增準備清單項目：${cleanText}`
+          : '已提議新增裝備，等待管理員審核上架',
+      );
+    },
+    [isAdmin, mutate, showToast],
+  );
+
+  const approveChecklistItem = useCallback(
+    (itemId: string) => {
+      if (!isAdmin) return;
+      mutate((prev) => ({
+        ...prev,
+        eventPlan: {
+          ...prev.eventPlan,
+          checklist: prev.eventPlan.checklist.map((c) => {
+            if (c.id !== itemId) return c;
+            const pendingClaimerIds = (c.pendingClaims ?? []).map(
+              (p) => p.memberId,
+            );
+            const mergedClaimers = Array.from(
+              new Set([...(c.claimedByMemberIds ?? []), ...pendingClaimerIds]),
+            );
+            return {
+              ...c,
+              approvalStatus: 'approved',
+              claimedByMemberIds: mergedClaimers,
+              pendingClaims: [],
+            };
+          }),
+        },
+      }));
+      showToast('已核准並上架此準備清單項目');
+    },
+    [isAdmin, mutate, showToast],
+  );
+
+  const deleteChecklistItem = useCallback(
+    (itemId: string) => {
+      mutate((prev) => ({
+        ...prev,
+        eventPlan: {
+          ...prev.eventPlan,
+          checklist: prev.eventPlan.checklist.filter((c) => c.id !== itemId),
+        },
+      }));
+      showToast('已移除準備清單項目');
+    },
+    [mutate, showToast],
   );
 
   const adjustEventDelay = useCallback(
     (deltaMin: number) => {
+      if (!canRecordMatches) return;
       mutate((prev) => ({
         ...prev,
         eventPlan: {
@@ -759,7 +964,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         },
       }));
     },
-    [mutate],
+    [canRecordMatches, mutate],
   );
 
   /* =========================================
@@ -1240,6 +1445,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
 
   const toggleMemberInDuty = useCallback(
     (dutyId: string, memberId: string) => {
+      if (!isAdmin) return;
       mutate((prev) => ({
         ...prev,
         duties: prev.duties.map((d) => {
@@ -1250,11 +1456,108 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
             memberIds: exists
               ? d.memberIds.filter((id) => id !== memberId)
               : [...d.memberIds, memberId],
+            pendingMemberIds: (d.pendingMemberIds ?? []).filter(
+              (id) => id !== memberId,
+            ),
           };
         }),
       }));
     },
-    [mutate],
+    [isAdmin, mutate],
+  );
+
+  const requestJoinDuty = useCallback(
+    (dutyId: string, memberId: string) => {
+      if (!memberId) {
+        showToast('請先選擇您的名字再登記分工');
+        return;
+      }
+      if (isAdmin) {
+        toggleMemberInDuty(dutyId, memberId);
+        return;
+      }
+      mutate((prev) => ({
+        ...prev,
+        duties: prev.duties.map((d) => {
+          if (d.id !== dutyId) return d;
+          const pending = d.pendingMemberIds ?? [];
+          if (d.memberIds.includes(memberId) || pending.includes(memberId)) {
+            return d;
+          }
+          return {
+            ...d,
+            pendingMemberIds: [...pending, memberId],
+          };
+        }),
+      }));
+      showToast('已送出分工登記申請，等待管理員審核');
+    },
+    [isAdmin, mutate, showToast, toggleMemberInDuty],
+  );
+
+  const cancelDutySignup = useCallback(
+    (dutyId: string, memberId: string) => {
+      mutate((prev) => ({
+        ...prev,
+        duties: prev.duties.map((d) =>
+          d.id !== dutyId
+            ? d
+            : {
+                ...d,
+                pendingMemberIds: (d.pendingMemberIds ?? []).filter(
+                  (id) => id !== memberId,
+                ),
+              },
+        ),
+      }));
+      showToast('已取消分工登記申請');
+    },
+    [mutate, showToast],
+  );
+
+  const approveDutySignup = useCallback(
+    (dutyId: string, memberId: string) => {
+      if (!isAdmin) return;
+      mutate((prev) => ({
+        ...prev,
+        duties: prev.duties.map((d) => {
+          if (d.id !== dutyId) return d;
+          const nextMembers = d.memberIds.includes(memberId)
+            ? d.memberIds
+            : [...d.memberIds, memberId];
+          return {
+            ...d,
+            memberIds: nextMembers,
+            pendingMemberIds: (d.pendingMemberIds ?? []).filter(
+              (id) => id !== memberId,
+            ),
+          };
+        }),
+      }));
+      showToast('已核准分工登記');
+    },
+    [isAdmin, mutate, showToast],
+  );
+
+  const rejectDutySignup = useCallback(
+    (dutyId: string, memberId: string) => {
+      if (!isAdmin) return;
+      mutate((prev) => ({
+        ...prev,
+        duties: prev.duties.map((d) =>
+          d.id !== dutyId
+            ? d
+            : {
+                ...d,
+                pendingMemberIds: (d.pendingMemberIds ?? []).filter(
+                  (id) => id !== memberId,
+                ),
+              },
+        ),
+      }));
+      showToast('已婉拒分工登記');
+    },
+    [isAdmin, mutate, showToast],
   );
 
   const addMember = useCallback(
@@ -1309,7 +1612,22 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
           duties: prev.duties.map((d) => ({
             ...d,
             memberIds: d.memberIds.filter((mid) => mid !== id),
+            pendingMemberIds: (d.pendingMemberIds ?? []).filter(
+              (mid) => mid !== id,
+            ),
           })),
+          eventPlan: {
+            ...prev.eventPlan,
+            checklist: prev.eventPlan.checklist.map((c) => ({
+              ...c,
+              claimedByMemberIds: (c.claimedByMemberIds ?? []).filter(
+                (mid) => mid !== id,
+              ),
+              pendingClaims: (c.pendingClaims ?? []).filter(
+                (p) => p.memberId !== id,
+              ),
+            })),
+          },
           volleyballSessions: prev.volleyballSessions.map((s) => ({
             ...s,
             attendeeIds: s.attendeeIds.filter((mid) => mid !== id),
@@ -1357,15 +1675,64 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   );
 
   const pullFromGas = useCallback(async () => {
-    const cloud = await fetchStateFromGas(state.gasWebAppUrl);
-    setState(cloud);
-    showToast('已從 Google Sheets 同步最新資料');
+    setSyncStatus('syncing');
+    try {
+      const cloud = await fetchStateFromGas(state.gasWebAppUrl);
+      lastCloudUpdatedRef.current = cloud.lastUpdated;
+      setState(cloud);
+      setLastSyncedAt(new Date().toISOString());
+      setSyncStatus('synced');
+      showToast('已從 Google Sheets 同步最新資料');
+    } catch (err) {
+      setSyncStatus('error');
+      throw err;
+    }
   }, [showToast, state.gasWebAppUrl]);
 
   const pushToGasNow = useCallback(async () => {
-    await pushStateToGas(state.gasWebAppUrl, state);
-    showToast('已將完整狀態推播至 Google Sheets');
+    setSyncStatus('syncing');
+    try {
+      const res = await pushStateToGas(
+        state.gasWebAppUrl,
+        state,
+        lastCloudUpdatedRef.current,
+      );
+      if (res?.savedAt) lastCloudUpdatedRef.current = res.savedAt;
+      if (res?.merged && res.state) {
+        setState(res.state);
+      }
+      setLastSyncedAt(new Date().toISOString());
+      setSyncStatus('synced');
+      showToast(
+        res?.merged
+          ? '已自動合併最新協作資料並同步至 Google Sheets'
+          : '已將完整狀態推播至 Google Sheets',
+      );
+    } catch (err) {
+      setSyncStatus('error');
+      throw err;
+    }
   }, [showToast, state]);
+
+  const refreshFromCloud = useCallback(async () => {
+    if (!inGasIframe && !state.gasWebAppUrl.trim()) return;
+    setSyncStatus('syncing');
+    try {
+      const cloud = inGasIframe
+        ? await fetchStateFromGasNative()
+        : await fetchStateFromGas(state.gasWebAppUrl);
+      if (cloud) {
+        lastCloudUpdatedRef.current = cloud.lastUpdated;
+        setState(cloud);
+        setLastSyncedAt(new Date().toISOString());
+        showToast('已重新拉取雲端最新資料');
+      }
+      setSyncStatus('synced');
+    } catch {
+      setSyncStatus('error');
+      showToast('雲端同步失敗，請稍後再試');
+    }
+  }, [inGasIframe, showToast, state.gasWebAppUrl]);
 
   const importStateJson = useCallback(
     (jsonText: string) => {
@@ -1384,6 +1751,19 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     setState(fresh);
     showToast('已重設為 21 人初始預設資料');
   }, [showToast]);
+
+  const pendingDutyCount = state.duties.reduce(
+    (sum, d) => sum + (d.pendingMemberIds?.length ?? 0),
+    0,
+  );
+  const pendingChecklistCount = state.eventPlan.checklist.reduce(
+    (sum, c) =>
+      sum +
+      (c.approvalStatus === 'pending' ? 1 : 0) +
+      (c.approvalStatus !== 'pending' ? (c.pendingClaims?.length ?? 0) : 0),
+    0,
+  );
+  const pendingApprovalCount = pendingDutyCount + pendingChecklistCount;
 
   return (
     <TripContext.Provider
@@ -1407,6 +1787,10 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         canEditCarpool,
         canRecordMatches,
         switchRole,
+        syncStatus,
+        lastSyncedAt,
+        isCloudSyncEnabled,
+        refreshFromCloud,
         toastMessage,
         showToast,
         updateItineraryChoices,
@@ -1428,6 +1812,14 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         deleteMatchRecord,
         updateEventPlan,
         toggleEventChecklist,
+        requestClaimChecklistItem,
+        cancelChecklistClaimRequest,
+        approveChecklistClaim,
+        rejectChecklistClaim,
+        removeChecklistClaimer,
+        proposeChecklistItem,
+        approveChecklistItem,
+        deleteChecklistItem,
         adjustEventDelay,
         updateCar,
         addCar,
@@ -1451,9 +1843,16 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         updateDutyGroup,
         deleteDutyGroup,
         toggleMemberInDuty,
+        requestJoinDuty,
+        cancelDutySignup,
+        approveDutySignup,
+        rejectDutySignup,
         addMember,
         updateMember,
         deleteMember,
+        pendingDutyCount,
+        pendingChecklistCount,
+        pendingApprovalCount,
         updateRolePins,
         setGasWebAppUrl,
         pullFromGas,
@@ -1465,10 +1864,4 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       {children}
     </TripContext.Provider>
   );
-}
-
-export function useTrip() {
-  const ctx = useContext(TripContext);
-  if (!ctx) throw new Error('useTrip must be used within TripProvider');
-  return ctx;
 }

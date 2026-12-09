@@ -30,8 +30,11 @@ function doPost(e) {
   try {
     const payload = JSON.parse((e && e.postData && e.postData.contents) || '{}');
     if (payload.action === 'saveState' && payload.state) {
-      apiSaveState(JSON.stringify(payload.state));
-      return jsonOut_({ ok: true });
+      const res = apiSaveState(
+        JSON.stringify(payload.state),
+        payload.baseLastUpdated || '',
+      );
+      return jsonOut_(res);
     }
     if (payload.action === 'appendReimbursement' && payload.entry) {
       appendSingleReimbursement_(payload.entry);
@@ -55,19 +58,127 @@ function apiGetState() {
 }
 
 /**
- * 供前端 google.script.run.apiSaveState(jsonStr) 呼叫
+ * 供前端 google.script.run.apiSaveState(jsonStr, baseLastUpdated) 呼叫
+ * 內建 LockService 與協作欄位自動合併，避免多人同時報帳、登記分工或認領裝備時互相覆寫
  */
-function apiSaveState(stateJson) {
+function apiSaveState(stateJson, baseLastUpdated) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
-    writeChunkedState_(stateJson);
-    const parsed = JSON.parse(stateJson);
-    syncReadableSheets_(parsed);
-    return { ok: true, savedAt: new Date().toISOString() };
+    let incoming = JSON.parse(stateJson);
+    let merged = false;
+    const existingRaw = readChunkedState_();
+    if (existingRaw) {
+      try {
+        const existing = JSON.parse(existingRaw);
+        if (
+          existing &&
+          existing.lastUpdated &&
+          baseLastUpdated &&
+          existing.lastUpdated > baseLastUpdated
+        ) {
+          incoming = mergeCollaborativeState_(existing, incoming);
+          merged = true;
+        }
+      } catch (_parseErr) {
+        // Ignore corrupted previous state
+      }
+    }
+    const savedAt = new Date().toISOString();
+    incoming.lastUpdated = savedAt;
+    const finalJson = JSON.stringify(incoming);
+    writeChunkedState_(finalJson);
+    syncReadableSheets_(incoming);
+    return {
+      ok: true,
+      savedAt: savedAt,
+      merged: merged,
+      state: merged ? incoming : null,
+    };
   } finally {
     lock.releaseLock();
   }
+}
+
+/**
+ * 當偵測到雲端資料比前端基底更新時，保留雙方新增的報帳、賽事紀錄、分工待審與裝備認領/提議
+ */
+function mergeCollaborativeState_(cloud, incoming) {
+  const merged = Object.assign({}, incoming);
+
+  // 1. Reimbursements union by id (preserve newly added entries from cloud)
+  if (Array.isArray(cloud.reimbursements) && Array.isArray(incoming.reimbursements)) {
+    const map = {};
+    incoming.reimbursements.forEach(function (r) { map[r.id] = r; });
+    cloud.reimbursements.forEach(function (r) {
+      if (!map[r.id]) map[r.id] = r;
+    });
+    merged.reimbursements = Object.keys(map)
+      .map(function (k) { return map[k]; })
+      .sort(function (a, b) {
+        return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+      });
+  }
+
+  // 2. Volleyball matches union by id
+  if (Array.isArray(cloud.volleyballMatches) && Array.isArray(incoming.volleyballMatches)) {
+    const mMap = {};
+    incoming.volleyballMatches.forEach(function (m) { mMap[m.id] = m; });
+    cloud.volleyballMatches.forEach(function (m) {
+      if (!mMap[m.id]) mMap[m.id] = m;
+    });
+    merged.volleyballMatches = Object.keys(mMap).map(function (k) { return mMap[k]; });
+  }
+
+  // 3. Duty pendingMemberIds union
+  if (Array.isArray(cloud.duties) && Array.isArray(incoming.duties)) {
+    const cloudDutyMap = {};
+    cloud.duties.forEach(function (d) { cloudDutyMap[d.id] = d; });
+    merged.duties = incoming.duties.map(function (d) {
+      const cd = cloudDutyMap[d.id];
+      if (!cd) return d;
+      const approvedSet = {};
+      (d.memberIds || []).forEach(function (id) { approvedSet[id] = true; });
+      const pendingSet = {};
+      (d.pendingMemberIds || []).concat(cd.pendingMemberIds || []).forEach(function (id) {
+        if (!approvedSet[id]) pendingSet[id] = true;
+      });
+      return Object.assign({}, d, { pendingMemberIds: Object.keys(pendingSet) });
+    });
+  }
+
+  // 4. Checklist pending claims & pending item proposals union
+  if (
+    cloud.eventPlan &&
+    Array.isArray(cloud.eventPlan.checklist) &&
+    incoming.eventPlan &&
+    Array.isArray(incoming.eventPlan.checklist)
+  ) {
+    const cloudChkMap = {};
+    cloud.eventPlan.checklist.forEach(function (c) { cloudChkMap[c.id] = c; });
+    const nextList = incoming.eventPlan.checklist.map(function (c) {
+      const cc = cloudChkMap[c.id];
+      if (!cc) return c;
+      const claimMap = {};
+      (c.pendingClaims || []).forEach(function (p) { claimMap[p.id] = p; });
+      (cc.pendingClaims || []).forEach(function (p) {
+        if (!claimMap[p.id]) claimMap[p.id] = p;
+      });
+      return Object.assign({}, c, {
+        pendingClaims: Object.keys(claimMap).map(function (k) { return claimMap[k]; }),
+      });
+    });
+    const inChkIds = {};
+    nextList.forEach(function (c) { inChkIds[c.id] = true; });
+    cloud.eventPlan.checklist.forEach(function (cc) {
+      if (cc.approvalStatus === 'pending' && !inChkIds[cc.id]) {
+        nextList.push(cc);
+      }
+    });
+    merged.eventPlan = Object.assign({}, incoming.eventPlan, { checklist: nextList });
+  }
+
+  return merged;
 }
 
 function readChunkedState_() {

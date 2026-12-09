@@ -1,10 +1,13 @@
 import { useMemo, useState } from 'react';
 import {
   Camera,
+  Check,
   CheckCircle2,
   ClipboardList,
   Download,
+  Hand,
   Home,
+  Lock,
   Plus,
   Receipt,
   Trash2,
@@ -12,8 +15,9 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useTrip } from '../../context/TripContext';
+import { useTrip } from '../../context/useTrip';
 import type { Gender, ReimbursementCategory } from '../../types/trip';
+import { compressReceiptImage } from '../../utils/imageCompressor';
 import {
   downloadReimbursementsCsv,
   formatCurrency,
@@ -23,41 +27,12 @@ import {
 
 type LogisticsSubTab = 'reimburse' | 'rooms_duties' | 'roster';
 
-/**
- * 將收據圖片於前端壓縮至寬度 <= 900px JPEG，避免佔滿儲存空間
- */
-function compressReceiptImage(file: File): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(new Error('讀取圖片失敗'));
-    reader.onload = () => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('解析圖片失敗'));
-      img.onload = () => {
-        const maxW = 900;
-        const scale = img.width > maxW ? maxW / img.width : 1;
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve(String(reader.result));
-          return;
-        }
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.72));
-      };
-      img.src = String(reader.result);
-    };
-    reader.readAsDataURL(file);
-  });
-}
-
 export function LogisticsTab() {
   const {
     state,
     whoAmIId,
     isAdmin,
+    pendingDutyCount,
     addReimbursement,
     toggleReimbursementSettled,
     deleteReimbursement,
@@ -69,6 +44,10 @@ export function LogisticsTab() {
     updateDutyGroup,
     deleteDutyGroup,
     toggleMemberInDuty,
+    requestJoinDuty,
+    cancelDutySignup,
+    approveDutySignup,
+    rejectDutySignup,
     addMember,
     updateMember,
     deleteMember,
@@ -76,6 +55,7 @@ export function LogisticsTab() {
   } = useTrip();
 
   const [subTab, setSubTab] = useState<LogisticsSubTab>('reimburse');
+  const [dutyApplicantDraft, setDutyApplicantDraft] = useState<string>('');
 
   // 簡化版報帳表單狀態（不在 useEffect 呼叫 setState，直接於 render 推導預設付款人）
   const [paidByDraft, setPaidByDraft] = useState<string>('');
@@ -175,10 +155,16 @@ export function LogisticsTab() {
     setShowAddMember(false);
   };
 
-  // 尚未分房且需住宿之團員
-  const assignedRoomIds = new Set(state.rooms.flatMap((r) => r.memberIds));
+  const effectiveDutyApplicant =
+    dutyApplicantDraft || whoAmIId || state.members[0]?.id || 'm01';
+
+  // 尚未分房且需住宿之團員 & 每位團員目前所在房間對照表
+  const memberRoomMap = new Map<string, string>();
+  state.rooms.forEach((r) => {
+    r.memberIds.forEach((mid) => memberRoomMap.set(mid, r.name));
+  });
   const unroomedStayingMembers = state.members.filter(
-    (m) => m.staysAtHomestay && !assignedRoomIds.has(m.id),
+    (m) => m.staysAtHomestay && !memberRoomMap.has(m.id),
   );
 
   return (
@@ -187,7 +173,7 @@ export function LogisticsTab() {
         <div>
           <h2 className="section-title">團隊報帳・烈美館分房分工・人員名單</h2>
           <p className="section-subtitle">
-            財務報帳僅需紀錄「誰先付款」與預支金額，後續交由財務匯出統一結算；無須操作繁瑣拆帳矩陣
+            財務報帳全體免密碼直接登記；分工表開放自由登記並由管理員審核；分房與名單由管理員統一維護
           </p>
         </div>
 
@@ -209,6 +195,14 @@ export function LogisticsTab() {
             onClick={() => setSubTab('rooms_duties')}
           >
             <Home size={14} /> 分房 & 時段分工
+            {pendingDutyCount > 0 && (
+              <span
+                className="apple-badge badge-orange tabular"
+                style={{ marginLeft: 4, padding: '1px 6px', fontSize: 10.5 }}
+              >
+                待審 {pendingDutyCount}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -595,15 +589,22 @@ export function LogisticsTab() {
                 <Home size={16} style={{ color: 'var(--apple-blue)' }} />
                 <span>烈美館包棟分房表</span>
               </span>
-              {isAdmin && (
-                <button
-                  type="button"
-                  className="btn-apple btn-tinted btn-sm"
-                  onClick={addRoom}
-                >
-                  <Plus size={13} /> 新增房間
-                </button>
-              )}
+              <div className="flex-row">
+                {!isAdmin && (
+                  <span className="apple-badge badge-neutral">
+                    <Lock size={11} /> 僅管理員可更動分房
+                  </span>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="btn-apple btn-tinted btn-sm"
+                    onClick={addRoom}
+                  >
+                    <Plus size={13} /> 新增房間
+                  </button>
+                )}
+              </div>
             </div>
 
             {unroomedStayingMembers.length > 0 && (
@@ -611,121 +612,246 @@ export function LogisticsTab() {
                 className="apple-callout callout-orange"
                 style={{ marginBottom: 14, fontSize: 13 }}
               >
-                尚未排入房間：
+                尚未排入房間（{unroomedStayingMembers.length} 人）：
                 {unroomedStayingMembers.map((m) => m.name).join('、')}
               </div>
             )}
 
             <div className="grid-3">
-              {state.rooms.map((room) => (
-                <div
-                  key={room.id}
-                  style={{
-                    background: 'var(--bg-subtle)',
-                    borderRadius: 14,
-                    padding: 14,
-                    border: '0.5px solid var(--separator)',
-                  }}
-                >
-                  <div className="flex-between" style={{ marginBottom: 10 }}>
-                    {isAdmin ? (
-                      <input
-                        className="apple-input"
-                        style={{
-                          fontWeight: 700,
-                          fontSize: 14,
-                          padding: '3px 8px',
-                        }}
-                        value={room.name}
-                        onChange={(e) =>
-                          updateRoom(room.id, { name: e.target.value })
-                        }
-                      />
-                    ) : (
-                      <strong style={{ fontSize: 14.5 }}>{room.name}</strong>
-                    )}
-                    <div className="flex-row" style={{ gap: 4 }}>
-                      <span className="apple-badge badge-neutral tabular">
-                        {room.memberIds.length}/{room.capacity} 床
-                      </span>
-                      {isAdmin && (
-                        <button
-                          type="button"
-                          className="apple-icon-btn"
-                          style={{ width: 26, height: 26 }}
-                          onClick={() => deleteRoom(room.id)}
+              {state.rooms.map((room) => {
+                const overCap = room.memberIds.length > room.capacity;
+                const fullCap = room.memberIds.length === room.capacity;
+                const genderLabel =
+                  room.genderHint === 'M'
+                    ? '男生房'
+                    : room.genderHint === 'F'
+                      ? '女生房'
+                      : '混宿房';
+
+                return (
+                  <div
+                    key={room.id}
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      borderRadius: 14,
+                      padding: 14,
+                      border: overCap
+                        ? '1px solid var(--apple-red)'
+                        : '0.5px solid var(--separator)',
+                    }}
+                  >
+                    <div
+                      className="flex-between"
+                      style={{ marginBottom: 8, gap: 6 }}
+                    >
+                      {isAdmin ? (
+                        <input
+                          aria-label="房間名稱"
+                          className="apple-input"
+                          style={{
+                            fontWeight: 700,
+                            fontSize: 14,
+                            padding: '3px 8px',
+                          }}
+                          value={room.name}
+                          onChange={(e) =>
+                            updateRoom(room.id, { name: e.target.value })
+                          }
+                        />
+                      ) : (
+                        <strong style={{ fontSize: 14.5 }}>{room.name}</strong>
+                      )}
+                      <div className="flex-row" style={{ gap: 4, flexShrink: 0 }}>
+                        <span
+                          className={`apple-badge tabular ${
+                            overCap
+                              ? 'badge-red'
+                              : fullCap
+                                ? 'badge-green'
+                                : 'badge-neutral'
+                          }`}
                         >
-                          <Trash2 size={12} />
-                        </button>
+                          {room.memberIds.length}/{room.capacity} 床
+                        </span>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            className="apple-icon-btn"
+                            style={{ width: 26, height: 26 }}
+                            title="刪除此房間"
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `確定要刪除「${room.name}」嗎？房內成員將回到未分房名單。`,
+                                )
+                              ) {
+                                deleteRoom(room.id);
+                              }
+                            }}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Admin Room Meta Controls: capacity, genderHint, note */}
+                    {isAdmin ? (
+                      <div
+                        className="flex-row"
+                        style={{ gap: 6, marginBottom: 10 }}
+                      >
+                        <select
+                          aria-label={`${room.name} 房型性別`}
+                          className="apple-select"
+                          style={{
+                            width: 'auto',
+                            fontSize: 11.5,
+                            padding: '2px 7px',
+                          }}
+                          value={room.genderHint}
+                          onChange={(e) =>
+                            updateRoom(room.id, {
+                              genderHint: e.target.value as 'M' | 'F' | 'mixed',
+                            })
+                          }
+                        >
+                          <option value="M">男生房</option>
+                          <option value="F">女生房</option>
+                          <option value="mixed">混宿房</option>
+                        </select>
+                        <select
+                          aria-label={`${room.name} 床位上限`}
+                          className="apple-select tabular"
+                          style={{
+                            width: 'auto',
+                            fontSize: 11.5,
+                            padding: '2px 7px',
+                          }}
+                          value={room.capacity}
+                          onChange={(e) =>
+                            updateRoom(room.id, {
+                              capacity: Number(e.target.value) || 4,
+                            })
+                          }
+                        >
+                          {[2, 3, 4, 5, 6, 8].map((cap) => (
+                            <option key={cap} value={cap}>
+                              上限 {cap} 床
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          aria-label={`${room.name} 備註`}
+                          className="apple-input"
+                          style={{
+                            flex: 1,
+                            minWidth: 90,
+                            fontSize: 11.5,
+                            padding: '2px 7px',
+                          }}
+                          placeholder="房間備註（例：2F 衛浴）"
+                          value={room.note ?? ''}
+                          onChange={(e) =>
+                            updateRoom(room.id, { note: e.target.value })
+                          }
+                        />
+                      </div>
+                    ) : (
+                      <div
+                        className="flex-row muted"
+                        style={{ gap: 6, fontSize: 12, marginBottom: 8 }}
+                      >
+                        <span
+                          className={`apple-badge ${
+                            room.genderHint === 'F'
+                              ? 'badge-pink'
+                              : room.genderHint === 'M'
+                                ? 'badge-blue'
+                                : 'badge-neutral'
+                          }`}
+                          style={{ padding: '1px 7px', fontSize: 10.5 }}
+                        >
+                          {genderLabel}
+                        </span>
+                        {room.note && <span>{room.note}</span>}
+                      </div>
+                    )}
+
+                    <div className="flex-row" style={{ gap: 6 }}>
+                      {room.memberIds.map((mid) => {
+                        const m = memberMap.get(mid);
+                        if (!m) return null;
+                        return (
+                          <span
+                            key={mid}
+                            className={`apple-badge ${
+                              mid === whoAmIId ? 'badge-blue' : 'badge-green'
+                            }`}
+                            style={{ padding: '4px 10px', fontSize: 12.5 }}
+                          >
+                            {m.name}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                style={{
+                                  border: 'none',
+                                  background: 'none',
+                                  cursor: 'pointer',
+                                  marginLeft: 4,
+                                  fontWeight: 800,
+                                  color: 'inherit',
+                                }}
+                                title={`將 ${m.name} 移出此房`}
+                                onClick={() => assignMemberToRoom(mid, null)}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </span>
+                        );
+                      })}
+
+                      {isAdmin && (
+                        <select
+                          aria-label={`排入或調動成員至 ${room.name}`}
+                          className="apple-select"
+                          style={{
+                            width: 'auto',
+                            fontSize: 12,
+                            padding: '3px 8px',
+                          }}
+                          value=""
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              assignMemberToRoom(e.target.value, room.id);
+                            }
+                          }}
+                        >
+                          <option value="">+ 排入／換房…</option>
+                          {state.members
+                            .filter(
+                              (m) =>
+                                m.staysAtHomestay &&
+                                !room.memberIds.includes(m.id),
+                            )
+                            .map((m) => {
+                              const curRoom = memberRoomMap.get(m.id);
+                              return (
+                                <option key={m.id} value={m.id}>
+                                  {m.name} ({m.gender === 'F' ? '女' : '男'})
+                                  {curRoom
+                                    ? ` · 目前在 ${curRoom.split('·')[0].trim()}`
+                                    : ' · 未分房'}
+                                </option>
+                              );
+                            })}
+                        </select>
                       )}
                     </div>
                   </div>
-
-                  <div className="flex-row" style={{ gap: 6 }}>
-                    {room.memberIds.map((mid) => {
-                      const m = memberMap.get(mid);
-                      if (!m) return null;
-                      return (
-                        <span
-                          key={mid}
-                          className={`apple-badge ${
-                            mid === whoAmIId ? 'badge-blue' : 'badge-green'
-                          }`}
-                          style={{ padding: '4px 10px', fontSize: 12.5 }}
-                        >
-                          {m.name}
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              style={{
-                                border: 'none',
-                                background: 'none',
-                                cursor: 'pointer',
-                                marginLeft: 4,
-                                fontWeight: 800,
-                              }}
-                              onClick={() => assignMemberToRoom(mid, null)}
-                            >
-                              ×
-                            </button>
-                          )}
-                        </span>
-                      );
-                    })}
-
-                    {isAdmin && (
-                      <select
-                        aria-label="加入室友"
-                        className="apple-select"
-                        style={{
-                          width: 'auto',
-                          fontSize: 12,
-                          padding: '3px 8px',
-                        }}
-                        value=""
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            assignMemberToRoom(e.target.value, room.id);
-                          }
-                        }}
-                      >
-                        <option value="">+ 排入成員…</option>
-                        {state.members
-                          .filter(
-                            (m) =>
-                              m.staysAtHomestay &&
-                              !room.memberIds.includes(m.id),
-                          )
-                          .map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                      </select>
-                    )}
-                  </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
 
@@ -736,135 +862,327 @@ export function LogisticsTab() {
                   size={16}
                   style={{ color: 'var(--apple-blue)' }}
                 />
-                <span>三日時段分工表</span>
+                <span>三日時段分工表（自由登記・管理員審核）</span>
               </span>
-              {isAdmin && (
-                <button
-                  type="button"
-                  className="btn-apple btn-tinted btn-sm"
-                  onClick={addDutyGroup}
-                >
-                  <Plus size={13} /> 新增工作組
-                </button>
-              )}
+              <div className="flex-row">
+                {!isAdmin && (
+                  <div className="flex-row" style={{ gap: 6 }}>
+                    <span className="muted" style={{ fontSize: 12 }}>
+                      以身分登記：
+                    </span>
+                    <select
+                      aria-label="選擇登記分工的成員"
+                      className="apple-select"
+                      style={{
+                        width: 'auto',
+                        fontSize: 12,
+                        padding: '3px 8px',
+                      }}
+                      value={effectiveDutyApplicant}
+                      onChange={(e) => setDutyApplicantDraft(e.target.value)}
+                    >
+                      {state.members.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {isAdmin && (
+                  <button
+                    type="button"
+                    className="btn-apple btn-tinted btn-sm"
+                    onClick={addDutyGroup}
+                  >
+                    <Plus size={13} /> 新增工作組
+                  </button>
+                )}
+              </div>
             </div>
 
+            {isAdmin && pendingDutyCount > 0 && (
+              <div
+                className="apple-callout callout-orange"
+                style={{ marginBottom: 14, fontSize: 13 }}
+              >
+                🔔 目前有 <strong>{pendingDutyCount}</strong>{' '}
+                筆團員分工登記申請待審核，請於下方各組點選「核准」或「婉拒」。
+              </div>
+            )}
+
+            {!isAdmin && (
+              <div
+                className="apple-callout callout-blue"
+                style={{ marginBottom: 14, fontSize: 12.5, padding: '9px 13px' }}
+              >
+                💡 團員可自由點選任一組別的「登記加入」送出申請，待管理員審核通過後即正式排入該工作組。
+              </div>
+            )}
+
             <div className="grid-2">
-              {state.duties.map((duty) => (
-                <div
-                  key={duty.id}
-                  style={{
-                    background: 'var(--bg-subtle)',
-                    borderRadius: 14,
-                    padding: 14,
-                    border: '0.5px solid var(--separator)',
-                  }}
-                >
-                  <div className="flex-between" style={{ marginBottom: 6 }}>
+              {state.duties.map((duty) => {
+                const pendingIds = duty.pendingMemberIds ?? [];
+                const alreadyInDuty = duty.memberIds.includes(
+                  effectiveDutyApplicant,
+                );
+                const alreadyPending = pendingIds.includes(
+                  effectiveDutyApplicant,
+                );
+
+                return (
+                  <div
+                    key={duty.id}
+                    style={{
+                      background: 'var(--bg-subtle)',
+                      borderRadius: 14,
+                      padding: 14,
+                      border:
+                        isAdmin && pendingIds.length > 0
+                          ? '1px solid var(--apple-orange)'
+                          : '0.5px solid var(--separator)',
+                    }}
+                  >
+                    <div className="flex-between" style={{ marginBottom: 6 }}>
+                      <div className="flex-row" style={{ gap: 6 }}>
+                        <span className="apple-badge badge-indigo">
+                          {duty.code} 組
+                        </span>
+                        {isAdmin ? (
+                          <input
+                            aria-label="工作組名稱"
+                            className="apple-input"
+                            style={{
+                              fontWeight: 700,
+                              fontSize: 14,
+                              padding: '2px 7px',
+                            }}
+                            value={duty.title}
+                            onChange={(e) =>
+                              updateDutyGroup(duty.id, {
+                                title: e.target.value,
+                              })
+                            }
+                          />
+                        ) : (
+                          <strong style={{ fontSize: 14.5 }}>
+                            {duty.title}
+                          </strong>
+                        )}
+                      </div>
+                      <div className="flex-row" style={{ gap: 5 }}>
+                        <span className="apple-badge badge-neutral tabular">
+                          {duty.memberIds.length}/{duty.targetCount} 人
+                        </span>
+                        <span className="muted tabular" style={{ fontSize: 12 }}>
+                          {duty.timeLabel}
+                        </span>
+                        {isAdmin && (
+                          <button
+                            type="button"
+                            className="apple-icon-btn"
+                            style={{ width: 26, height: 26 }}
+                            onClick={() => deleteDutyGroup(duty.id)}
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {isAdmin ? (
+                      <input
+                        aria-label="任務說明"
+                        className="apple-input"
+                        style={{
+                          fontSize: 12.5,
+                          padding: '3px 8px',
+                          marginBottom: 8,
+                        }}
+                        value={duty.description}
+                        onChange={(e) =>
+                          updateDutyGroup(duty.id, {
+                            description: e.target.value,
+                          })
+                        }
+                      />
+                    ) : (
+                      <p
+                        className="muted"
+                        style={{ margin: '0 0 8px', fontSize: 12.5 }}
+                      >
+                        {duty.description}
+                      </p>
+                    )}
+
+                    {/* Approved members */}
                     <div className="flex-row" style={{ gap: 6 }}>
-                      <span className="apple-badge badge-indigo">
-                        {duty.code} 組
-                      </span>
-                      {isAdmin ? (
-                        <input
-                          className="apple-input"
+                      {duty.memberIds.map((mid) => {
+                        const m = memberMap.get(mid);
+                        if (!m) return null;
+                        return (
+                          <span
+                            key={mid}
+                            className={`apple-badge ${
+                              mid === whoAmIId ? 'badge-blue' : 'badge-neutral'
+                            }`}
+                          >
+                            {m.name}
+                            {isAdmin && (
+                              <button
+                                type="button"
+                                style={{
+                                  border: 'none',
+                                  background: 'none',
+                                  cursor: 'pointer',
+                                  marginLeft: 4,
+                                  color: 'inherit',
+                                }}
+                                onClick={() => toggleMemberInDuty(duty.id, mid)}
+                              >
+                                ×
+                              </button>
+                            )}
+                          </span>
+                        );
+                      })}
+
+                      {isAdmin && (
+                        <select
+                          aria-label="直接指派組員"
+                          className="apple-select"
                           style={{
-                            fontWeight: 700,
-                            fontSize: 14,
+                            width: 'auto',
+                            fontSize: 12,
                             padding: '2px 7px',
                           }}
-                          value={duty.title}
-                          onChange={(e) =>
-                            updateDutyGroup(duty.id, { title: e.target.value })
-                          }
-                        />
-                      ) : (
-                        <strong style={{ fontSize: 14.5 }}>{duty.title}</strong>
+                          value=""
+                          onChange={(e) => {
+                            if (e.target.value) {
+                              toggleMemberInDuty(duty.id, e.target.value);
+                            }
+                          }}
+                        >
+                          <option value="">+ 直接指派…</option>
+                          {state.members
+                            .filter((m) => !duty.memberIds.includes(m.id))
+                            .map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.name}
+                              </option>
+                            ))}
+                        </select>
                       )}
-                    </div>
-                    <div className="flex-row" style={{ gap: 5 }}>
-                      <span className="muted tabular" style={{ fontSize: 12 }}>
-                        {duty.timeLabel}
-                      </span>
-                      {isAdmin && (
+
+                      {!isAdmin && !alreadyInDuty && !alreadyPending && (
                         <button
                           type="button"
-                          className="apple-icon-btn"
-                          style={{ width: 26, height: 26 }}
-                          onClick={() => deleteDutyGroup(duty.id)}
+                          className="btn-apple btn-tinted btn-sm"
+                          onClick={() =>
+                            requestJoinDuty(duty.id, effectiveDutyApplicant)
+                          }
                         >
-                          <Trash2 size={12} />
+                          <Hand size={12} /> 登記加入
                         </button>
                       )}
                     </div>
-                  </div>
 
-                  <p
-                    className="muted"
-                    style={{ margin: '0 0 8px', fontSize: 12.5 }}
-                  >
-                    {duty.description}
-                  </p>
-
-                  <div className="flex-row" style={{ gap: 6 }}>
-                    {duty.memberIds.map((mid) => {
-                      const m = memberMap.get(mid);
-                      if (!m) return null;
-                      return (
-                        <span
-                          key={mid}
-                          className={`apple-badge ${
-                            mid === whoAmIId ? 'badge-blue' : 'badge-neutral'
-                          }`}
-                        >
-                          {m.name}
-                          {isAdmin && (
-                            <button
-                              type="button"
-                              style={{
-                                border: 'none',
-                                background: 'none',
-                                cursor: 'pointer',
-                                marginLeft: 4,
-                              }}
-                              onClick={() => toggleMemberInDuty(duty.id, mid)}
-                            >
-                              ×
-                            </button>
-                          )}
-                        </span>
-                      );
-                    })}
-
-                    {isAdmin && (
-                      <select
-                        aria-label="指派組員"
-                        className="apple-select"
+                    {/* Pending duty signups */}
+                    {pendingIds.length > 0 && (
+                      <div
                         style={{
-                          width: 'auto',
-                          fontSize: 12,
-                          padding: '2px 7px',
-                        }}
-                        value=""
-                        onChange={(e) => {
-                          if (e.target.value) {
-                            toggleMemberInDuty(duty.id, e.target.value);
-                          }
+                          marginTop: 10,
+                          paddingTop: 8,
+                          borderTop: '0.5px dashed var(--separator)',
+                          display: 'flex',
+                          flexDirection: 'column',
+                          gap: 6,
                         }}
                       >
-                        <option value="">+ 指派…</option>
-                        {state.members
-                          .filter((m) => !duty.memberIds.includes(m.id))
-                          .map((m) => (
-                            <option key={m.id} value={m.id}>
-                              {m.name}
-                            </option>
-                          ))}
-                      </select>
+                        <div
+                          style={{
+                            fontSize: 11.5,
+                            fontWeight: 700,
+                            color: 'var(--apple-orange-text)',
+                          }}
+                        >
+                          ⏳ 待管理員審核（{pendingIds.length} 人）：
+                        </div>
+                        <div className="flex-row" style={{ gap: 6 }}>
+                          {pendingIds.map((pid) => {
+                            const m = memberMap.get(pid);
+                            const name = m?.name ?? pid;
+                            return (
+                              <span
+                                key={pid}
+                                className="apple-badge badge-orange"
+                                style={{ gap: 6, padding: '4px 9px' }}
+                              >
+                                <span>{name}</span>
+                                {isAdmin ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="btn-apple btn-sm"
+                                      style={{
+                                        padding: '1px 7px',
+                                        fontSize: 11,
+                                        background: 'var(--apple-green)',
+                                        color: '#fff',
+                                      }}
+                                      onClick={() =>
+                                        approveDutySignup(duty.id, pid)
+                                      }
+                                    >
+                                      <Check size={11} /> 核准
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn-apple btn-sm"
+                                      style={{
+                                        padding: '1px 7px',
+                                        fontSize: 11,
+                                        background: 'rgba(255,59,48,0.18)',
+                                        color: 'var(--apple-red-text)',
+                                      }}
+                                      onClick={() =>
+                                        rejectDutySignup(duty.id, pid)
+                                      }
+                                    >
+                                      婉拒
+                                    </button>
+                                  </>
+                                ) : (
+                                  (pid === whoAmIId ||
+                                    pid === effectiveDutyApplicant) && (
+                                    <button
+                                      type="button"
+                                      style={{
+                                        border: 'none',
+                                        background: 'none',
+                                        cursor: 'pointer',
+                                        fontSize: 11,
+                                        textDecoration: 'underline',
+                                        color: 'inherit',
+                                        padding: 0,
+                                      }}
+                                      onClick={() =>
+                                        cancelDutySignup(duty.id, pid)
+                                      }
+                                    >
+                                      取消
+                                    </button>
+                                  )
+                                )}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      </div>
                     )}
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </section>
         </div>
