@@ -1,41 +1,142 @@
-import { createInitialTripState } from '../data/initialData';
+import { createInitialTripState, DEFAULT_POSITION_PREFS } from '../data/initialData';
 import type { MatchRecord, ReimbursementEntry, TripState } from '../types/trip';
+import { assignPositionsForDrafts } from '../utils/volleyballEngine';
 
 const STORAGE_KEY = 'vb_2027_winter_tc_v2';
 const THEME_KEY = 'vb_2027_theme';
 const WHOAMI_KEY = 'vb_2027_whoami';
+
+export function migrateTripState(parsed: Partial<TripState>): TripState {
+  const fallback = createInitialTripState();
+  if (parsed.version !== 2) return fallback;
+
+  const migratedMembers = (
+    parsed.members?.length ? parsed.members : fallback.members
+  ).map((m) => ({
+    ...m,
+    positionPrefs:
+      m.positionPrefs ??
+      (DEFAULT_POSITION_PREFS[m.id]
+        ? { ...DEFAULT_POSITION_PREFS[m.id] }
+        : undefined),
+  }));
+
+  const rawLandmarks =
+    parsed.landmarks && parsed.landmarks.length > 0
+      ? parsed.landmarks
+      : fallback.landmarks;
+
+  const cleanedLandmarks = rawLandmarks.map((lm) =>
+    lm.highlightNote && /匯款後需回傳截圖|\b\d{12,16}\b/.test(lm.highlightNote)
+      ? { ...lm, highlightNote: undefined }
+      : lm,
+  );
+
+  const base: TripState = {
+    ...fallback,
+    ...parsed,
+    tripMeta: {
+      ...fallback.tripMeta,
+      ...(parsed.tripMeta ?? {}),
+    },
+    itineraryChoices: {
+      ...fallback.itineraryChoices,
+      ...(parsed.itineraryChoices ?? {}),
+    },
+    rolePins: {
+      ...fallback.rolePins,
+      ...(parsed.rolePins ?? {}),
+    },
+    members: migratedMembers,
+    volleyballSessions: (
+      parsed.volleyballSessions?.length
+        ? parsed.volleyballSessions
+        : fallback.volleyballSessions
+    ).map((s) => {
+      if (s.id === 's-d1-mens' && s.usePositionDraft === undefined) {
+        return {
+          ...s,
+          usePositionDraft: true,
+          positionAssignments:
+            s.positionAssignments ??
+            assignPositionsForDrafts(s.drafts, migratedMembers),
+        };
+      }
+      if (s.usePositionDraft && !s.positionAssignments) {
+        return {
+          ...s,
+          positionAssignments: assignPositionsForDrafts(
+            s.drafts,
+            migratedMembers,
+          ),
+        };
+      }
+      return s;
+    }),
+    volleyballMatches: parsed.volleyballMatches ?? fallback.volleyballMatches,
+    draftRules: parsed.draftRules ?? fallback.draftRules,
+    eventPlan: parsed.eventPlan ?? fallback.eventPlan,
+    carsByLeg: parsed.carsByLeg ?? fallback.carsByLeg,
+    landmarks: cleanedLandmarks,
+    rooms: parsed.rooms ?? fallback.rooms,
+    duties: (parsed.duties ?? fallback.duties).map((d) => ({
+      ...d,
+      pendingMemberIds: d.pendingMemberIds ?? [],
+      approvalStatus: d.approvalStatus ?? 'approved',
+    })),
+    reimbursements: parsed.reimbursements ?? fallback.reimbursements,
+  };
+
+  // 若舊本機快取的 D2 九小時酒精排球仍為未開打之舊預設 4 輪，無痛升級為 8 輪排滿至 00:05
+  const hasD2Matches = base.volleyballMatches.some(
+    (m) => m.sessionId === 's-d2-alcohol',
+  );
+  if (!hasD2Matches) {
+    const fallbackD2 = fallback.volleyballSessions.find(
+      (s) => s.id === 's-d2-alcohol',
+    );
+    if (fallbackD2) {
+      base.volleyballSessions = base.volleyballSessions.map((s) =>
+        s.id === 's-d2-alcohol' &&
+        s.roundsCount === 4 &&
+        s.roundBreakMinutes === 10
+          ? {
+              ...s,
+              roundsCount: fallbackD2.roundsCount,
+              roundBreakMinutes: fallbackD2.roundBreakMinutes,
+              drafts: fallbackD2.drafts,
+            }
+          : s,
+      );
+    }
+  }
+
+  // 補齊準備清單新欄位，確保舊快取與新審核認領流程相容
+  base.eventPlan = {
+    ...base.eventPlan,
+    teamMetaByRound: {
+      ...fallback.eventPlan.teamMetaByRound,
+      ...(base.eventPlan.teamMetaByRound ?? {}),
+    },
+    checklist: (base.eventPlan.checklist ?? fallback.eventPlan.checklist).map(
+      (c) => ({
+        ...c,
+        claimedByMemberIds: c.claimedByMemberIds ?? [],
+        pendingClaims: c.pendingClaims ?? [],
+        approvalStatus: c.approvalStatus ?? 'approved',
+      }),
+    ),
+  };
+
+  return base;
+}
 
 export function loadLocalTripState(): TripState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialTripState();
     const parsed = JSON.parse(raw) as Partial<TripState>;
-    const fallback = createInitialTripState();
-    if (parsed.version !== 2) return fallback;
-
-    return {
-      ...fallback,
-      ...parsed,
-      itineraryChoices: {
-        ...fallback.itineraryChoices,
-        ...(parsed.itineraryChoices ?? {}),
-      },
-      rolePins: {
-        ...fallback.rolePins,
-        ...(parsed.rolePins ?? {}),
-      },
-      members: parsed.members?.length ? parsed.members : fallback.members,
-      volleyballSessions: parsed.volleyballSessions?.length
-        ? parsed.volleyballSessions
-        : fallback.volleyballSessions,
-      volleyballMatches: parsed.volleyballMatches ?? fallback.volleyballMatches,
-      draftRules: parsed.draftRules ?? fallback.draftRules,
-      eventPlan: parsed.eventPlan ?? fallback.eventPlan,
-      carsByLeg: parsed.carsByLeg ?? fallback.carsByLeg,
-      rooms: parsed.rooms ?? fallback.rooms,
-      duties: parsed.duties ?? fallback.duties,
-      reimbursements: parsed.reimbursements ?? fallback.reimbursements,
-    };
+    return migrateTripState(parsed);
   } catch {
     return createInitialTripState();
   }
@@ -96,11 +197,18 @@ export function exportStateAsJson(state: TripState): void {
   URL.revokeObjectURL(url);
 }
 
+export interface GasSaveResponse {
+  ok?: boolean;
+  savedAt?: string;
+  merged?: boolean;
+  state?: TripState | null;
+}
+
 interface GasScriptRun {
   withSuccessHandler: (cb: (res: unknown) => void) => GasScriptRun;
   withFailureHandler: (cb: (err: unknown) => void) => GasScriptRun;
   apiGetState: () => void;
-  apiSaveState: (stateJson: string) => void;
+  apiSaveState: (stateJson: string, baseLastUpdated?: string) => void;
 }
 
 declare global {
@@ -136,9 +244,9 @@ export function fetchStateFromGasNative(): Promise<TripState | null> {
           }
           const parsed =
             typeof raw === 'string'
-              ? (JSON.parse(raw) as TripState)
-              : (raw as TripState);
-          resolve(parsed?.version === 2 ? parsed : null);
+              ? (JSON.parse(raw) as Partial<TripState>)
+              : (raw as Partial<TripState>);
+          resolve(parsed?.version === 2 ? migrateTripState(parsed) : null);
         } catch (err) {
           reject(err);
         }
@@ -148,17 +256,20 @@ export function fetchStateFromGasNative(): Promise<TripState | null> {
   });
 }
 
-export function pushStateToGasNative(state: TripState): Promise<void> {
+export function pushStateToGasNative(
+  state: TripState,
+  baseLastUpdated?: string,
+): Promise<GasSaveResponse | null> {
   return new Promise((resolve, reject) => {
     const runner = window.google?.script?.run;
     if (!runner) {
-      resolve();
+      resolve(null);
       return;
     }
     runner
-      .withSuccessHandler(() => resolve())
+      .withSuccessHandler((res) => resolve((res as GasSaveResponse) ?? null))
       .withFailureHandler((err) => reject(err))
-      .apiSaveState(JSON.stringify(state));
+      .apiSaveState(JSON.stringify(state), baseLastUpdated ?? '');
   });
 }
 
@@ -172,26 +283,37 @@ export async function fetchStateFromGas(gasUrl: string): Promise<TripState> {
   if (!res.ok) throw new Error(`GAS 讀取失敗 (${res.status})`);
   const data = (await res.json()) as {
     ok?: boolean;
-    state?: TripState;
+    state?: Partial<TripState>;
     error?: string;
   };
   if (!data.ok || !data.state) {
     throw new Error(data.error ?? 'GAS 回傳格式不符');
   }
-  return data.state;
+  return migrateTripState(data.state);
 }
 
 export async function pushStateToGas(
   gasUrl: string,
   state: TripState,
-): Promise<void> {
+  baseLastUpdated?: string,
+): Promise<GasSaveResponse | null> {
   const url = gasUrl.trim();
-  if (!url) return;
-  await fetch(url, {
+  if (!url) return null;
+  const res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-    body: JSON.stringify({ action: 'saveState', state }),
+    body: JSON.stringify({
+      action: 'saveState',
+      state,
+      baseLastUpdated: baseLastUpdated ?? '',
+    }),
   });
+  if (!res.ok) throw new Error(`GAS 寫入失敗 (${res.status})`);
+  try {
+    return (await res.json()) as GasSaveResponse;
+  } catch {
+    return null;
+  }
 }
 
 export async function appendReimbursementToGas(

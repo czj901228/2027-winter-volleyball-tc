@@ -3,6 +3,16 @@ export type UserRole = 'user' | 'driver' | 'recorder' | 'admin';
 export type CarLeg = 'outbound' | 'local' | 'return';
 export type AppTab = 'itinerary' | 'volleyball' | 'event' | 'map' | 'logistics';
 
+export type VolleyballPosition = 'S' | 'OH' | 'MB' | 'OP';
+export type PositionRank = 1 | 2 | 3 | 4;
+export type PositionPreferences = Partial<Record<VolleyballPosition, PositionRank>>;
+
+export interface TripMeta {
+  title: string;
+  subtitle: string;
+  dateRange: string;
+}
+
 export interface Member {
   id: string;
   name: string;
@@ -14,6 +24,7 @@ export interface Member {
   lat: number;
   lng: number;
   skillRating?: number; // 1~5 default 3, or derived from match win rate
+  positionPrefs?: PositionPreferences; // 排球專位志願序（至少 2 個、最多 4 個，可同順位複選）
   archived?: boolean;
 }
 
@@ -93,8 +104,13 @@ export interface VolleyballSession {
   allowDeuce: boolean;
   roundBreakMinutes: number; // optional break between rounds (e.g., 0 or 5)
   attendeeIds: string[]; // member IDs participating in this session
-  arrivedIds: string[]; // ordered check-in member IDs for CourtMode
+  arrivedIds: string[]; // ordered check-in member IDs
   drafts: Record<string, RoundTeams>; // { R1: { A: [...], B: [...], C: [...] }, R2: ... }
+  usePositionDraft?: boolean; // true for 男網專場專位分隊 (1S, 2OH, 2MB, 1OP)
+  positionAssignments?: Record<
+    string,
+    Record<string, Record<string, VolleyballPosition>>
+  >; // roundKey -> teamKey -> memberId -> position
   linkedToEventHub?: boolean; // true for D2 VolleyZone alcohol volleyball
 }
 
@@ -139,11 +155,22 @@ export interface EventRuleCard {
   text: string;
 }
 
+export interface ChecklistClaimRequest {
+  id: string;
+  memberId: string;
+  note?: string;
+  requestedAt: string;
+}
+
 export interface EventChecklistItem {
   id: string;
   group: string;
   text: string;
   done: boolean;
+  claimedByMemberIds?: string[];
+  pendingClaims?: ChecklistClaimRequest[];
+  approvalStatus?: 'approved' | 'pending';
+  proposedByMemberId?: string;
 }
 
 export interface EventTeamMeta {
@@ -242,6 +269,9 @@ export interface DutyGroup {
   description: string;
   targetCount: number;
   memberIds: string[];
+  pendingMemberIds?: string[];
+  approvalStatus?: 'approved' | 'pending';
+  proposedByMemberId?: string;
 }
 
 export interface TaichungLandmark {
@@ -258,13 +288,14 @@ export interface TaichungLandmark {
 }
 
 export interface RolePins {
-  adminPin: string; // default '2027'
-  driverPin: string; // default '0122'
-  recorderPin: string; // default '1111'
+  adminPin: string;
+  driverPin: string;
+  recorderPin: string;
 }
 
 export interface TripState {
   version: number;
+  tripMeta: TripMeta;
   members: Member[];
   itineraryChoices: ItineraryChoices;
   itineraryOverrides: Record<string, CustomItineraryOverride>;
@@ -274,6 +305,7 @@ export interface TripState {
   draftRules: DraftRule[];
   eventPlan: SpecialEventPlan;
   carsByLeg: Record<CarLeg, CarAssignment[]>;
+  landmarks: TaichungLandmark[];
   rooms: RoomItem[];
   duties: DutyGroup[];
   reimbursements: ReimbursementEntry[];

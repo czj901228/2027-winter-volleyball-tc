@@ -2,12 +2,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const root = process.cwd();
-const distDir = path.join(root, 'dist');
+const gasBuildDir = path.join(root, 'dist-gas');
+const distDir = fs.existsSync(gasBuildDir) ? gasBuildDir : path.join(root, 'dist');
 const gasDir = path.join(root, 'gas');
 
 const indexPath = path.join(distDir, 'index.html');
 if (!fs.existsSync(indexPath)) {
-  console.error('dist/index.html not found. Run `npm run build` first.');
+  console.error('index.html not found in build output. Run `npm run build` first.');
   process.exit(1);
 }
 
@@ -41,6 +42,10 @@ html = html.replace(
 fs.mkdirSync(gasDir, { recursive: true });
 const outPath = path.join(gasDir, 'Index.html');
 fs.writeFileSync(outPath, html, 'utf8');
+
+if (fs.existsSync(gasBuildDir)) {
+  fs.rmSync(gasBuildDir, { recursive: true, force: true });
+}
 
 const sizeKb = (Buffer.byteLength(html, 'utf8') / 1024).toFixed(1);
 console.log(`✓ Generated single-file GAS frontend: gas/Index.html (${sizeKb} KB)`);

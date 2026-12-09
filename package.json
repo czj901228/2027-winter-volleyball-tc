@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
-    "build:gas": "npm run build && node scripts/build-gas.mjs",
+    "build:gas": "npm run build && GAS_SINGLE_FILE=true vite build --outDir dist-gas && node scripts/build-gas.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
     "test": "vitest run"

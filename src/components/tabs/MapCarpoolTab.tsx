@@ -5,18 +5,26 @@ import {
   ArrowDown,
   ArrowUp,
   Car,
+  Check,
   Clock,
   Copy,
+  Crosshair,
+  Edit3,
   Lock,
   MapPin,
   Navigation,
   Plus,
   RotateCcw,
   Trash2,
+  X,
 } from 'lucide-react';
-import { useTrip } from '../../context/TripContext';
-import { TAICHUNG_LANDMARKS } from '../../data/initialData';
-import type { CarAssignment, CarLeg, Member } from '../../types/trip';
+import { useTrip } from '../../context/useTrip';
+import type {
+  CarAssignment,
+  CarLeg,
+  Member,
+  TaichungLandmark,
+} from '../../types/trip';
 import {
   buildCarGoogleMapsUrl,
   calculateCarRouteSchedule,
@@ -28,6 +36,23 @@ import {
 type MapLayerMode = 'carpool' | 'landmarks';
 type TileStyle = 'apple' | 'nlsc';
 type ZoomPreset = 'auto' | 'north' | 'taichung';
+type MapPickTarget =
+  | null
+  | { kind: 'landmark'; id: string; label: string }
+  | { kind: 'origin'; carId: string; label: string }
+  | { kind: 'destination'; carId: string; label: string }
+  | { kind: 'stop'; carId: string; stopId: string; label: string };
+
+const CAR_COLOR_PALETTE = [
+  '#007AFF',
+  '#34C759',
+  '#FF9500',
+  '#AF52DE',
+  '#FF2D55',
+  '#5856D6',
+  '#00C7BE',
+  '#FF3B30',
+];
 
 const STATION_PRESETS: Array<{ label: string; lat: number; lng: number }> = [
   { label: '捷運內湖站', lat: 25.0835, lng: 121.5868 },
@@ -49,6 +74,7 @@ export function MapCarpoolTab() {
     state,
     theme,
     role,
+    isAdmin,
     canEditCarpool,
     focusedMapLeg,
     setFocusedMapLeg,
@@ -65,12 +91,19 @@ export function MapCarpoolTab() {
     assignPassengerToStop,
     copyOutboundToReturn,
     resetCarsToSuggested,
+    addLandmark,
+    updateLandmark,
+    deleteLandmark,
   } = useTrip();
 
   const [layerMode, setLayerMode] = useState<MapLayerMode>('carpool');
   const [tileStyle, setTileStyle] = useState<TileStyle>('apple');
   const [focusedCarId, setFocusedCarId] = useState<string>('all');
   const [zoomPreset, setZoomPreset] = useState<ZoomPreset>('auto');
+  const [editingLandmarkId, setEditingLandmarkId] = useState<string | null>(
+    null,
+  );
+  const [mapPickTarget, setMapPickTarget] = useState<MapPickTarget>(null);
 
   // OSRM 真實道路幾何與分段車程快取
   const [osrmCache, setOsrmCache] = useState<
@@ -87,6 +120,43 @@ export function MapCarpoolTab() {
 
   const activeLeg: CarLeg = focusedMapLeg;
   const cars = state.carsByLeg[activeLeg];
+
+  // Ref holding latest map-click handler context so Leaflet listener never goes stale
+  const pickContextRef = useRef({
+    mapPickTarget,
+    activeLeg,
+    updateLandmark,
+    updateCar,
+    updateCarStop,
+    showToast,
+  });
+  useEffect(() => {
+    pickContextRef.current = {
+      mapPickTarget,
+      activeLeg,
+      updateLandmark,
+      updateCar,
+      updateCarStop,
+      showToast,
+    };
+  }, [
+    activeLeg,
+    mapPickTarget,
+    showToast,
+    updateCar,
+    updateCarStop,
+    updateLandmark,
+  ]);
+
+  // Escape cancels coordinate pick mode
+  useEffect(() => {
+    if (!mapPickTarget) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMapPickTarget(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mapPickTarget]);
 
   const memberMap = useMemo(
     () => new Map(state.members.map((m) => [m.id, m])),
@@ -146,7 +216,7 @@ export function MapCarpoolTab() {
     [assignedMemberIds, state.members],
   );
 
-  // 初始化 Leaflet 地圖
+  // 初始化 Leaflet 地圖與點擊選點監聽
   useEffect(() => {
     if (!mapHostRef.current || mapInstanceRef.current) return;
     const map = L.map(mapHostRef.current, {
@@ -157,6 +227,34 @@ export function MapCarpoolTab() {
     const overlay = L.layerGroup().addTo(map);
     mapInstanceRef.current = map;
     overlayLayerRef.current = overlay;
+
+    map.on('click', (e: L.LeafletMouseEvent) => {
+      const ctx = pickContextRef.current;
+      const target = ctx.mapPickTarget;
+      if (!target) return;
+      const lat = Number(e.latlng.lat.toFixed(5));
+      const lng = Number(e.latlng.lng.toFixed(5));
+      if (target.kind === 'landmark') {
+        ctx.updateLandmark(target.id, { lat, lng });
+      } else if (target.kind === 'origin') {
+        ctx.updateCar(ctx.activeLeg, target.carId, {
+          originLat: lat,
+          originLng: lng,
+        });
+      } else if (target.kind === 'destination') {
+        ctx.updateCar(ctx.activeLeg, target.carId, {
+          destinationLat: lat,
+          destinationLng: lng,
+        });
+      } else if (target.kind === 'stop') {
+        ctx.updateCarStop(ctx.activeLeg, target.carId, target.stopId, {
+          lat,
+          lng,
+        });
+      }
+      ctx.showToast(`已更新「${target.label}」座標 (${lat}, ${lng})`);
+      setMapPickTarget(null);
+    });
 
     return () => {
       map.remove();
@@ -198,7 +296,7 @@ export function MapCarpoolTab() {
 
     if (layerMode === 'landmarks') {
       const bounds = L.latLngBounds([]);
-      TAICHUNG_LANDMARKS.forEach((lm) => {
+      state.landmarks.forEach((lm) => {
         const badgeColor =
           lm.category === 'homestay'
             ? '#5856D6'
@@ -229,7 +327,7 @@ export function MapCarpoolTab() {
         L.marker([lm.lat, lm.lng], { icon }).bindPopup(popupEl).addTo(overlay);
         bounds.extend([lm.lat, lm.lng]);
       });
-      if (bounds.isValid()) {
+      if (bounds.isValid() && !mapPickTarget) {
         map.fitBounds(bounds.pad(0.28), { maxZoom: 14 });
       }
       return;
@@ -365,13 +463,15 @@ export function MapCarpoolTab() {
       });
     }
 
-    // 視角縮放控制
-    if (zoomPreset === 'north') {
-      map.setView([25.048, 121.535], 11);
-    } else if (zoomPreset === 'taichung') {
-      map.setView([24.173, 120.635], 13);
-    } else if (bounds.isValid()) {
-      map.fitBounds(bounds.pad(0.14), { maxZoom: 12 });
+    // 視角縮放控制（選點模式中不自動重置縮放）
+    if (!mapPickTarget) {
+      if (zoomPreset === 'north') {
+        map.setView([25.048, 121.535], 11);
+      } else if (zoomPreset === 'taichung') {
+        map.setView([24.173, 120.635], 13);
+      } else if (bounds.isValid()) {
+        map.fitBounds(bounds.pad(0.14), { maxZoom: 12 });
+      }
     }
   }, [
     activeLeg,
@@ -380,9 +480,11 @@ export function MapCarpoolTab() {
     cars,
     focusedCarId,
     layerMode,
+    mapPickTarget,
     memberMap,
     osrmCache,
     schedulesByCarId,
+    state.landmarks,
     unassignedMembers,
     zoomPreset,
   ]);
@@ -420,9 +522,9 @@ export function MapCarpoolTab() {
     <div className="page-stack">
       <div className="section-header">
         <div>
-          <h2 className="section-title">分站載人地圖・車程時間預估・車長排車</h2>
+          <h2 className="section-title">分站載人地圖・自訂地標・車長排車</h2>
           <p className="section-subtitle">
-            支援依抵達球館時間自動回推各捷運站／交流道集合時間；切換「車長模式 (預設密碼 0122)」即可新增分站與編輯乘客名單
+            支援依抵達時間自動回推集合時間、直接點擊地圖選點更新座標，並可自由新增／編輯未來活動的場館地標與路線
           </p>
         </div>
 
@@ -432,7 +534,10 @@ export function MapCarpoolTab() {
             className={`apple-segment-btn ${
               layerMode === 'carpool' ? 'active' : ''
             }`}
-            onClick={() => setLayerMode('carpool')}
+            onClick={() => {
+              setLayerMode('carpool');
+              setMapPickTarget(null);
+            }}
           >
             <Car size={14} /> 分站路線與時間預估
           </button>
@@ -441,9 +546,12 @@ export function MapCarpoolTab() {
             className={`apple-segment-btn ${
               layerMode === 'landmarks' ? 'active' : ''
             }`}
-            onClick={() => setLayerMode('landmarks')}
+            onClick={() => {
+              setLayerMode('landmarks');
+              setMapPickTarget(null);
+            }}
           >
-            <MapPin size={14} /> 台中球館與民宿地標
+            <MapPin size={14} /> 活動場館與民宿地標 ({state.landmarks.length})
           </button>
         </div>
       </div>
@@ -464,7 +572,7 @@ export function MapCarpoolTab() {
                   setZoomPreset('auto');
                 }}
               >
-                1/22 去程南下
+                去程南下
               </button>
               <button
                 type="button"
@@ -477,7 +585,7 @@ export function MapCarpoolTab() {
                   setZoomPreset('taichung');
                 }}
               >
-                台中球館接駁
+                當地接駁
               </button>
               <button
                 type="button"
@@ -490,7 +598,7 @@ export function MapCarpoolTab() {
                   setZoomPreset('auto');
                 }}
               >
-                1/24 回程北上
+                回程北上
               </button>
             </div>
 
@@ -534,9 +642,20 @@ export function MapCarpoolTab() {
             </div>
           </div>
         ) : (
-          <span className="apple-badge badge-blue">
-            台中 5 大核心活動場館與商圈地標
-          </span>
+          <div className="flex-row" style={{ gap: 8 }}>
+            <span className="apple-badge badge-blue">
+              共 {state.landmarks.length} 處活動場館與地標
+            </span>
+            {isAdmin && (
+              <button
+                type="button"
+                className="btn-apple btn-primary btn-sm"
+                onClick={() => addLandmark()}
+              >
+                <Plus size={14} /> 新增自訂地標
+              </button>
+            )}
+          </div>
         )}
 
         <div className="flex-row" style={{ gap: 6 }}>
@@ -612,11 +731,38 @@ export function MapCarpoolTab() {
 
           {!canEditCarpool && layerMode === 'carpool' && (
             <span className="apple-badge badge-neutral">
-              <Lock size={11} /> 切換「車長 (0122)」即可設定分站與調名單
+              <Lock size={11} /> 切換「車長模式」即可編輯起終點、分站與乘客
             </span>
           )}
         </div>
       </div>
+
+      {/* Active Click-on-Map Coordinate Picker Banner */}
+      {mapPickTarget && (
+        <div
+          className="apple-callout callout-blue"
+          style={{
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            padding: '10px 14px',
+          }}
+        >
+          <div className="flex-row" style={{ gap: 8 }}>
+            <Crosshair size={16} style={{ color: 'var(--apple-blue)' }} />
+            <strong>
+              地圖選點模式：請直接點擊下方地圖任意位置，即可設定「
+              {mapPickTarget.label}」的經緯度座標
+            </strong>
+          </div>
+          <button
+            type="button"
+            className="btn-apple btn-secondary btn-sm"
+            onClick={() => setMapPickTarget(null)}
+          >
+            <X size={13} /> 取消選點
+          </button>
+        </div>
+      )}
 
       {/* Main Split View: Map Left + Multi-Stop Station Cards Right */}
       <div className="map-carpool-layout">
@@ -626,6 +772,7 @@ export function MapCarpoolTab() {
             className={`leaflet-host ${
               tileStyle === 'apple' ? 'apple-map-styled' : ''
             }`}
+            style={{ cursor: mapPickTarget ? 'crosshair' : undefined }}
           />
           <div
             className="muted"
@@ -645,9 +792,9 @@ export function MapCarpoolTab() {
             <span>
               目前身分：
               {role === 'admin'
-                ? '管理員（可編輯全部車隊）'
+                ? '管理員（可編輯全部地標與車隊）'
                 : role === 'driver'
-                  ? '車長模式（可編輯分站與乘客）'
+                  ? '車長模式（可編輯起終點、分站與乘客）'
                   : '檢視模式'}
             </span>
           </div>
@@ -656,40 +803,237 @@ export function MapCarpoolTab() {
         {/* Right Column */}
         {layerMode === 'landmarks' ? (
           <div className="page-stack" style={{ gap: 12 }}>
-            {TAICHUNG_LANDMARKS.map((lm) => (
-              <div key={lm.id} className="apple-card apple-card-compact">
-                <div className="flex-between" style={{ marginBottom: 6 }}>
-                  <strong style={{ fontSize: 15 }}>{lm.name}</strong>
-                  <span className="apple-badge badge-blue">{lm.dayTag}</span>
+            {state.landmarks.map((lm) => {
+              const isEditingLm = isAdmin && editingLandmarkId === lm.id;
+              return (
+                <div key={lm.id} className="apple-card apple-card-compact">
+                  {isEditingLm ? (
+                    <div className="page-stack" style={{ gap: 8 }}>
+                      <div className="flex-between">
+                        <strong style={{ fontSize: 13.5, color: 'var(--apple-blue)' }}>
+                          編輯地標資訊
+                        </strong>
+                        <div className="flex-row" style={{ gap: 6 }}>
+                          <button
+                            type="button"
+                            className="btn-apple btn-tinted btn-sm"
+                            onClick={() =>
+                              setMapPickTarget({
+                                kind: 'landmark',
+                                id: lm.id,
+                                label: lm.name,
+                              })
+                            }
+                          >
+                            <Crosshair size={12} /> 地圖選點
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-apple btn-primary btn-sm"
+                            onClick={() => setEditingLandmarkId(null)}
+                          >
+                            <Check size={12} /> 完成
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid-2">
+                        <div className="apple-field">
+                          <label className="apple-label">地標名稱</label>
+                          <input
+                            className="apple-input"
+                            value={lm.name}
+                            onChange={(e) =>
+                              updateLandmark(lm.id, { name: e.target.value })
+                            }
+                          />
+                        </div>
+                        <div className="apple-field">
+                          <label className="apple-label">天數／時段標籤</label>
+                          <input
+                            className="apple-input"
+                            value={lm.dayTag}
+                            onChange={(e) =>
+                              updateLandmark(lm.id, { dayTag: e.target.value })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="grid-3">
+                        <div className="apple-field">
+                          <label className="apple-label">分類</label>
+                          <select
+                            className="apple-select"
+                            value={lm.category}
+                            onChange={(e) =>
+                              updateLandmark(lm.id, {
+                                category: e.target
+                                  .value as TaichungLandmark['category'],
+                              })
+                            }
+                          >
+                            <option value="volleyball">排球館</option>
+                            <option value="homestay">住宿／包棟</option>
+                            <option value="food_fun">餐廳／夜市／娛樂</option>
+                          </select>
+                        </div>
+                        <div className="apple-field">
+                          <label className="apple-label">緯度 (Lat)</label>
+                          <input
+                            type="number"
+                            step="0.0001"
+                            className="apple-input tabular"
+                            value={lm.lat}
+                            onChange={(e) =>
+                              updateLandmark(lm.id, {
+                                lat: Number(e.target.value) || lm.lat,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="apple-field">
+                          <label className="apple-label">經度 (Lng)</label>
+                          <input
+                            type="number"
+                            step="0.0001"
+                            className="apple-input tabular"
+                            value={lm.lng}
+                            onChange={(e) =>
+                              updateLandmark(lm.id, {
+                                lng: Number(e.target.value) || lm.lng,
+                              })
+                            }
+                          />
+                        </div>
+                      </div>
+
+                      <div className="apple-field">
+                        <label className="apple-label">地址／區域提示</label>
+                        <input
+                          className="apple-input"
+                          value={lm.addressHint}
+                          onChange={(e) =>
+                            updateLandmark(lm.id, {
+                              addressHint: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+
+                      <div className="apple-field">
+                        <label className="apple-label">地標說明</label>
+                        <input
+                          className="apple-input"
+                          value={lm.description}
+                          onChange={(e) =>
+                            updateLandmark(lm.id, {
+                              description: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+
+                      <div className="grid-2">
+                        <div className="apple-field">
+                          <label className="apple-label">重點提醒（選填）</label>
+                          <input
+                            className="apple-input"
+                            value={lm.highlightNote ?? ''}
+                            onChange={(e) =>
+                              updateLandmark(lm.id, {
+                                highlightNote: e.target.value || undefined,
+                              })
+                            }
+                          />
+                        </div>
+                        <div className="apple-field">
+                          <label className="apple-label">Google Maps 連結</label>
+                          <input
+                            className="apple-input"
+                            value={lm.mapsUrl}
+                            onChange={(e) =>
+                              updateLandmark(lm.id, { mapsUrl: e.target.value })
+                            }
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex-between" style={{ marginBottom: 6 }}>
+                        <strong style={{ fontSize: 15 }}>{lm.name}</strong>
+                        <div className="flex-row" style={{ gap: 5 }}>
+                          <span className="apple-badge badge-blue">
+                            {lm.dayTag}
+                          </span>
+                          {isAdmin && (
+                            <>
+                              <button
+                                type="button"
+                                className="apple-icon-btn"
+                                style={{ width: 26, height: 26 }}
+                                onClick={() => setEditingLandmarkId(lm.id)}
+                                title="編輯此地標"
+                              >
+                                <Edit3 size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="apple-icon-btn"
+                                style={{ width: 26, height: 26 }}
+                                onClick={() => {
+                                  if (
+                                    window.confirm(`確定要刪除地標「${lm.name}」嗎？`)
+                                  ) {
+                                    deleteLandmark(lm.id);
+                                  }
+                                }}
+                                title="刪除此地標"
+                              >
+                                <Trash2
+                                  size={12}
+                                  style={{ color: 'var(--apple-red-text)' }}
+                                />
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </div>
+                      <div
+                        className="muted"
+                        style={{ fontSize: 12.5, marginBottom: 6 }}
+                      >
+                        {lm.addressHint}（{lm.lat.toFixed(4)}, {lm.lng.toFixed(4)}）
+                      </div>
+                      <p style={{ margin: '0 0 8px', fontSize: 13 }}>
+                        {lm.description}
+                      </p>
+                      {lm.highlightNote && (
+                        <div
+                          className="apple-callout callout-orange"
+                          style={{
+                            padding: '8px 11px',
+                            fontSize: 12,
+                            marginBottom: 8,
+                          }}
+                        >
+                          ⚠️ {lm.highlightNote}
+                        </div>
+                      )}
+                      <a
+                        href={lm.mapsUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-apple btn-tinted btn-sm"
+                      >
+                        <Navigation size={13} /> Google Maps 導航
+                      </a>
+                    </>
+                  )}
                 </div>
-                <div className="muted" style={{ fontSize: 12.5, marginBottom: 6 }}>
-                  {lm.addressHint}
-                </div>
-                <p style={{ margin: '0 0 8px', fontSize: 13 }}>
-                  {lm.description}
-                </p>
-                {lm.highlightNote && (
-                  <div
-                    className="apple-callout callout-orange"
-                    style={{
-                      padding: '8px 11px',
-                      fontSize: 12,
-                      marginBottom: 8,
-                    }}
-                  >
-                    ⚠️ {lm.highlightNote}
-                  </div>
-                )}
-                <a
-                  href={lm.mapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-apple btn-tinted btn-sm"
-                >
-                  <Navigation size={13} /> Google Maps 導航
-                </a>
-              </div>
-            ))}
+              );
+            })}
           </div>
         ) : (
           <div className="page-stack" style={{ gap: 14 }}>
@@ -803,15 +1147,48 @@ export function MapCarpoolTab() {
                     {/* Card Header */}
                     <div className="flex-between" style={{ marginBottom: 8 }}>
                       <div className="flex-row" style={{ gap: 8 }}>
-                        <span
-                          style={{
-                            width: 11,
-                            height: 11,
-                            borderRadius: '50%',
-                            background: car.color,
-                            display: 'inline-block',
-                          }}
-                        />
+                        {canEditCarpool ? (
+                          <select
+                            aria-label="路線顏色"
+                            className="apple-select"
+                            style={{
+                              width: 34,
+                              padding: '2px 4px',
+                              background: car.color,
+                              color: '#fff',
+                              borderColor: car.color,
+                              fontWeight: 700,
+                              fontSize: 11,
+                            }}
+                            value={car.color}
+                            onChange={(e) =>
+                              updateCar(activeLeg, car.id, {
+                                color: e.target.value,
+                              })
+                            }
+                            title="切換此車路線顏色"
+                          >
+                            {CAR_COLOR_PALETTE.map((col, idx) => (
+                              <option
+                                key={col}
+                                value={col}
+                                style={{ background: col, color: '#fff' }}
+                              >
+                                色{idx + 1}
+                              </option>
+                            ))}
+                          </select>
+                        ) : (
+                          <span
+                            style={{
+                              width: 11,
+                              height: 11,
+                              borderRadius: '50%',
+                              background: car.color,
+                              display: 'inline-block',
+                            }}
+                          />
+                        )}
                         {canEditCarpool ? (
                           <input
                             aria-label="編輯車次名稱"
@@ -820,7 +1197,7 @@ export function MapCarpoolTab() {
                               fontWeight: 700,
                               fontSize: 14,
                               padding: '3px 8px',
-                              width: 190,
+                              width: 185,
                             }}
                             value={car.name}
                             onChange={(e) =>
@@ -957,7 +1334,7 @@ export function MapCarpoolTab() {
                               })
                             }
                           >
-                            {[4, 5, 6, 7, 8].map((cap) => (
+                            {[2, 3, 4, 5, 6, 7, 8, 9].map((cap) => (
                               <option key={cap} value={cap}>
                                 {cap}座
                               </option>
@@ -966,6 +1343,23 @@ export function MapCarpoolTab() {
                         </div>
                       )}
                     </div>
+
+                    {canEditCarpool && (
+                      <div style={{ marginBottom: 10 }}>
+                        <input
+                          aria-label="路線備註"
+                          className="apple-input"
+                          style={{ fontSize: 12, padding: '4px 9px' }}
+                          placeholder="路線備註（例：走國道一號、車上有大行李箱）"
+                          value={car.routeNote}
+                          onChange={(e) =>
+                            updateCar(activeLeg, car.id, {
+                              routeNote: e.target.value,
+                            })
+                          }
+                        />
+                      </div>
+                    )}
 
                     {/* Vertical Multi-Stop Route Timeline */}
                     <div className="route-timeline">
@@ -984,10 +1378,98 @@ export function MapCarpoolTab() {
                           <div className="route-step-line" />
                         </div>
                         <div className="route-step-body">
-                          <div className="flex-between">
-                            <div style={{ fontSize: 13, fontWeight: 700 }}>
-                              起點：{car.originLabel}
-                            </div>
+                          <div
+                            className="flex-between"
+                            style={{ gap: 6, flexWrap: 'wrap' }}
+                          >
+                            {canEditCarpool ? (
+                              <div
+                                className="flex-row"
+                                style={{ gap: 5, flex: 1, flexWrap: 'wrap' }}
+                              >
+                                <input
+                                  aria-label="起點名稱"
+                                  className="apple-input"
+                                  style={{
+                                    fontSize: 12.5,
+                                    fontWeight: 700,
+                                    padding: '3px 7px',
+                                    minWidth: 120,
+                                    flex: 1,
+                                  }}
+                                  value={car.originLabel}
+                                  onChange={(e) =>
+                                    updateCar(activeLeg, car.id, {
+                                      originLabel: e.target.value,
+                                    })
+                                  }
+                                />
+                                <select
+                                  aria-label="套用起點預設地標"
+                                  className="apple-select"
+                                  style={{
+                                    width: 'auto',
+                                    fontSize: 11,
+                                    padding: '3px 6px',
+                                  }}
+                                  value=""
+                                  onChange={(e) => {
+                                    const preset =
+                                      STATION_PRESETS.find(
+                                        (p) => p.label === e.target.value,
+                                      ) ??
+                                      state.landmarks
+                                        .map((lm) => ({
+                                          label: lm.name,
+                                          lat: lm.lat,
+                                          lng: lm.lng,
+                                        }))
+                                        .find(
+                                          (p) => p.label === e.target.value,
+                                        );
+                                    if (preset) {
+                                      updateCar(activeLeg, car.id, {
+                                        originLabel: preset.label,
+                                        originLat: preset.lat,
+                                        originLng: preset.lng,
+                                      });
+                                    }
+                                  }}
+                                >
+                                  <option value="">套用起點…</option>
+                                  {STATION_PRESETS.map((p) => (
+                                    <option key={p.label} value={p.label}>
+                                      {p.label}
+                                    </option>
+                                  ))}
+                                  {state.landmarks.map((lm) => (
+                                    <option key={lm.id} value={lm.name}>
+                                      📍 {lm.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  className="btn-apple btn-tinted btn-sm"
+                                  style={{ padding: '3px 7px', fontSize: 11 }}
+                                  onClick={() =>
+                                    setMapPickTarget({
+                                      kind: 'origin',
+                                      carId: car.id,
+                                      label: `${car.name} 起點`,
+                                    })
+                                  }
+                                  title="直接在地圖上點擊設定起點座標"
+                                >
+                                  <Crosshair size={11} /> 地圖選點
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ fontSize: 13, fontWeight: 700 }}>
+                                起點：{car.originLabel}
+                              </div>
+                            )}
+
                             {canEditCarpool ? (
                               <select
                                 aria-label="選擇車長"
@@ -1064,7 +1546,11 @@ export function MapCarpoolTab() {
                                   {canEditCarpool ? (
                                     <div
                                       className="flex-row"
-                                      style={{ gap: 5, flex: 1 }}
+                                      style={{
+                                        gap: 5,
+                                        flex: 1,
+                                        flexWrap: 'wrap',
+                                      }}
                                     >
                                       <input
                                         aria-label={`第 ${st.orderIndex} 站名稱`}
@@ -1073,7 +1559,7 @@ export function MapCarpoolTab() {
                                           fontSize: 12.5,
                                           fontWeight: 700,
                                           padding: '3px 7px',
-                                          minWidth: 125,
+                                          minWidth: 115,
                                           flex: 1,
                                         }}
                                         value={rawStop.label}
@@ -1120,6 +1606,25 @@ export function MapCarpoolTab() {
                                           </option>
                                         ))}
                                       </select>
+                                      <button
+                                        type="button"
+                                        className="btn-apple btn-tinted btn-sm"
+                                        style={{
+                                          padding: '3px 7px',
+                                          fontSize: 11,
+                                        }}
+                                        onClick={() =>
+                                          setMapPickTarget({
+                                            kind: 'stop',
+                                            carId: car.id,
+                                            stopId: rawStop.id,
+                                            label: `${car.name} 第${st.orderIndex}站`,
+                                          })
+                                        }
+                                        title="點擊地圖選取此站座標"
+                                      >
+                                        <Crosshair size={11} /> 選點
+                                      </button>
                                     </div>
                                   ) : (
                                     <strong style={{ fontSize: 13.5 }}>
@@ -1355,12 +1860,101 @@ export function MapCarpoolTab() {
                           className="route-step-body"
                           style={{ paddingBottom: 2 }}
                         >
-                          <div style={{ fontSize: 13, fontWeight: 700 }}>
-                            抵達：{car.destinationLabel}
-                          </div>
-                          <div className="muted tabular" style={{ fontSize: 11.5 }}>
+                          {canEditCarpool ? (
+                            <div
+                              className="flex-row"
+                              style={{ gap: 5, flexWrap: 'wrap', marginBottom: 4 }}
+                            >
+                              <input
+                                aria-label="終點名稱"
+                                className="apple-input"
+                                style={{
+                                  fontSize: 12.5,
+                                  fontWeight: 700,
+                                  padding: '3px 7px',
+                                  minWidth: 130,
+                                  flex: 1,
+                                }}
+                                value={car.destinationLabel}
+                                onChange={(e) =>
+                                  updateCar(activeLeg, car.id, {
+                                    destinationLabel: e.target.value,
+                                  })
+                                }
+                              />
+                              <select
+                                aria-label="從地標快速套用終點"
+                                className="apple-select"
+                                style={{
+                                  width: 'auto',
+                                  fontSize: 11,
+                                  padding: '3px 6px',
+                                }}
+                                value=""
+                                onChange={(e) => {
+                                  const lm = state.landmarks.find(
+                                    (x) => x.id === e.target.value,
+                                  );
+                                  const st = STATION_PRESETS.find(
+                                    (p) => p.label === e.target.value,
+                                  );
+                                  if (lm) {
+                                    updateCar(activeLeg, car.id, {
+                                      destinationLabel: lm.name,
+                                      destinationLat: lm.lat,
+                                      destinationLng: lm.lng,
+                                    });
+                                  } else if (st) {
+                                    updateCar(activeLeg, car.id, {
+                                      destinationLabel: st.label,
+                                      destinationLat: st.lat,
+                                      destinationLng: st.lng,
+                                    });
+                                  }
+                                }}
+                              >
+                                <option value="">套用終點…</option>
+                                {state.landmarks.map((lm) => (
+                                  <option key={lm.id} value={lm.id}>
+                                    📍 {lm.name}
+                                  </option>
+                                ))}
+                                {STATION_PRESETS.map((p) => (
+                                  <option key={p.label} value={p.label}>
+                                    {p.label}
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                className="btn-apple btn-tinted btn-sm"
+                                style={{ padding: '3px 7px', fontSize: 11 }}
+                                onClick={() =>
+                                  setMapPickTarget({
+                                    kind: 'destination',
+                                    carId: car.id,
+                                    label: `${car.name} 終點`,
+                                  })
+                                }
+                                title="點擊地圖選取終點座標"
+                              >
+                                <Crosshair size={11} /> 地圖選點
+                              </button>
+                            </div>
+                          ) : (
+                            <div style={{ fontSize: 13, fontWeight: 700 }}>
+                              抵達：{car.destinationLabel}
+                            </div>
+                          )}
+                          <div
+                            className="muted tabular"
+                            style={{ fontSize: 11.5 }}
+                          >
                             末段國道車程約 {sched.finalLegDriveMinutes} 分（
                             {sched.finalLegDistanceKm} km）
+                            {!canEditCarpool && car.routeNote
+                              ? ` · ${car.routeNote}`
+                              : ''}
                           </div>
                         </div>
                       </div>
