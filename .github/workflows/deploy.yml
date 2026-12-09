@@ -24,12 +24,15 @@ jobs:
       - run: npm run build:gas
 
       - name: Push & Deploy to Google Apps Script (clasp)
-        if: ${{ secrets.CLASPRC_JSON != '' && secrets.GAS_SCRIPT_ID != '' }}
         env:
           CLASPRC_JSON: ${{ secrets.CLASPRC_JSON }}
           GAS_SCRIPT_ID: ${{ secrets.GAS_SCRIPT_ID }}
           GAS_DEPLOYMENT_ID: ${{ secrets.GAS_DEPLOYMENT_ID }}
         run: |
+          if [ -z "$CLASPRC_JSON" ] || [ -z "$GAS_SCRIPT_ID" ]; then
+            echo "Skipping GAS deploy: CLASPRC_JSON or GAS_SCRIPT_ID secret is not set."
+            exit 0
+          fi
           npm install -g @google/clasp
           echo "$CLASPRC_JSON" > ~/.clasprc.json
           cat <<EOF > .clasp.json
