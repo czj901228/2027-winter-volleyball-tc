@@ -10,6 +10,7 @@ import {
   appendReimbursementToGas,
   fetchStateFromGas,
   fetchStateFromGasNative,
+  getEffectiveGasUrl,
   isRunningInGasIframe,
   loadLocalTripState,
   loadThemePreference,
@@ -85,7 +86,9 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const inGasIframe = isRunningInGasIframe();
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
-    inGasIframe || Boolean(state.gasWebAppUrl.trim()) ? 'syncing' : 'idle',
+    inGasIframe || Boolean(getEffectiveGasUrl(state.gasWebAppUrl))
+      ? 'syncing'
+      : 'idle',
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [lastSyncError, setLastSyncError] = useState<string | null>(null);
@@ -94,7 +97,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const isAdmin = role === 'admin';
   const canEditCarpool = role === 'driver' || role === 'admin';
   const canRecordMatches = role === 'recorder' || role === 'admin';
-  const gasUrl = state.gasWebAppUrl.trim();
+  const gasUrl = getEffectiveGasUrl(state.gasWebAppUrl);
   const isCloudSyncEnabled = inGasIframe || Boolean(gasUrl);
 
   const gasHydratedRef = useRef(false);
@@ -111,7 +114,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     saveThemePreference(theme);
   }, [theme]);
 
-  // 啟動時自動從雲端資料庫拉取最新狀態（支援 GAS 內建模式與外部 GAS URL）
+  // 啟動時自動從雲端資料庫拉取最新狀態（支援 GAS 內建模式、403 自動備援與外部 GAS URL）
   useEffect(() => {
     if (!inGasIframe && !gasUrl) {
       gasHydratedRef.current = true;
@@ -119,7 +122,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     }
     let cancelled = false;
     const loader = inGasIframe
-      ? fetchStateFromGasNative()
+      ? fetchStateFromGasNative(gasUrl)
       : fetchStateFromGas(gasUrl);
     void loader
       .then((cloud) => {
@@ -158,7 +161,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     const timer = window.setTimeout(() => {
       setSyncStatus('syncing');
       const pusher = inGasIframe
-        ? pushStateToGasNative(snapshot, lastCloudUpdatedRef.current)
+        ? pushStateToGasNative(snapshot, lastCloudUpdatedRef.current, gasUrl)
         : pushStateToGas(gasUrl, snapshot, lastCloudUpdatedRef.current);
       void pusher
         .then((res) => {
@@ -2286,8 +2289,9 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
 
   const pullFromGas = useCallback(async () => {
     setSyncStatus('syncing');
+    const targetUrl = getEffectiveGasUrl(latestStateRef.current.gasWebAppUrl);
     try {
-      const cloud = await fetchStateFromGas(state.gasWebAppUrl);
+      const cloud = await fetchStateFromGas(targetUrl);
       if (cloud) {
         lastCloudUpdatedRef.current = cloud.lastUpdated;
         gasDirtyRef.current = false;
@@ -2305,16 +2309,21 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       setSyncStatus('error');
       throw err;
     }
-  }, [showToast, state.gasWebAppUrl]);
+  }, [showToast]);
 
   const pushToGasNow = useCallback(async () => {
     setSyncStatus('syncing');
     const snapshot = latestStateRef.current;
+    const targetUrl = getEffectiveGasUrl(snapshot.gasWebAppUrl);
     try {
       const res = inGasIframe
-        ? await pushStateToGasNative(snapshot, lastCloudUpdatedRef.current)
+        ? await pushStateToGasNative(
+            snapshot,
+            lastCloudUpdatedRef.current,
+            targetUrl,
+          )
         : await pushStateToGas(
-            snapshot.gasWebAppUrl,
+            targetUrl,
             snapshot,
             lastCloudUpdatedRef.current,
           );
@@ -2344,7 +2353,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   }, [inGasIframe, showToast]);
 
   const refreshFromCloud = useCallback(async () => {
-    const currentUrl = latestStateRef.current.gasWebAppUrl.trim();
+    const currentUrl = getEffectiveGasUrl(latestStateRef.current.gasWebAppUrl);
     if (!inGasIframe && !currentUrl) return;
     setSyncStatus('syncing');
 
@@ -2353,7 +2362,11 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
       const snapshot = latestStateRef.current;
       try {
         const res = inGasIframe
-          ? await pushStateToGasNative(snapshot, lastCloudUpdatedRef.current)
+          ? await pushStateToGasNative(
+              snapshot,
+              lastCloudUpdatedRef.current,
+              currentUrl,
+            )
           : await pushStateToGas(
               currentUrl,
               snapshot,
@@ -2388,7 +2401,7 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
 
     try {
       const cloud = inGasIframe
-        ? await fetchStateFromGasNative()
+        ? await fetchStateFromGasNative(currentUrl)
         : await fetchStateFromGas(currentUrl);
       if (cloud) {
         lastCloudUpdatedRef.current = cloud.lastUpdated;

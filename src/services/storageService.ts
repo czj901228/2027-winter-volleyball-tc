@@ -236,6 +236,16 @@ declare global {
   }
 }
 
+export const DEFAULT_GAS_EXEC_URL: string = (
+  import.meta.env.VITE_GAS_EXEC_URL ?? ''
+).trim();
+
+export function getEffectiveGasUrl(customUrl?: string): string {
+  return (customUrl ?? '').trim() || DEFAULT_GAS_EXEC_URL;
+}
+
+let nativeGasUnavailable = false;
+
 export function isRunningInGasIframe(): boolean {
   return (
     typeof window !== 'undefined' &&
@@ -243,67 +253,101 @@ export function isRunningInGasIframe(): boolean {
   );
 }
 
-export function fetchStateFromGasNative(): Promise<TripState | null> {
-  return new Promise((resolve, reject) => {
-    const runner = window.google?.script?.run;
-    if (!runner) {
-      resolve(null);
-      return;
-    }
-    runner
-      .withSuccessHandler((raw) => {
-        try {
-          if (!raw) {
-            resolve(null);
-            return;
+export async function fetchStateFromGasNative(
+  fallbackGasUrl?: string,
+): Promise<TripState | null> {
+  const effectiveUrl = getEffectiveGasUrl(fallbackGasUrl);
+  if (nativeGasUnavailable && effectiveUrl) {
+    return fetchStateFromGas(effectiveUrl);
+  }
+  const runner = window.google?.script?.run;
+  if (!runner) {
+    return effectiveUrl ? fetchStateFromGas(effectiveUrl) : null;
+  }
+  try {
+    return await new Promise<TripState | null>((resolve, reject) => {
+      runner
+        .withSuccessHandler((raw) => {
+          try {
+            if (!raw) {
+              resolve(null);
+              return;
+            }
+            const parsed =
+              typeof raw === 'string'
+                ? (JSON.parse(raw) as Partial<TripState>)
+                : (raw as Partial<TripState>);
+            resolve(parsed?.version === 2 ? migrateTripState(parsed) : null);
+          } catch (err) {
+            reject(err);
           }
-          const parsed =
-            typeof raw === 'string'
-              ? (JSON.parse(raw) as Partial<TripState>)
-              : (raw as Partial<TripState>);
-          resolve(parsed?.version === 2 ? migrateTripState(parsed) : null);
-        } catch (err) {
-          reject(err);
-        }
-      })
-      .withFailureHandler((err) => reject(err))
-      .apiGetState();
-  });
+        })
+        .withFailureHandler((err) => reject(err))
+        .apiGetState();
+    });
+  } catch (err) {
+    if (effectiveUrl) {
+      nativeGasUnavailable = true;
+      return fetchStateFromGas(effectiveUrl);
+    }
+    throw err;
+  }
 }
 
-export function pushStateToGasNative(
+export async function pushStateToGasNative(
   state: TripState,
   baseLastUpdated?: string,
+  fallbackGasUrl?: string,
 ): Promise<GasSaveResponse | null> {
-  return new Promise((resolve, reject) => {
-    const runner = window.google?.script?.run;
-    if (!runner) {
-      resolve(null);
-      return;
+  const effectiveUrl = getEffectiveGasUrl(fallbackGasUrl);
+  if (nativeGasUnavailable && effectiveUrl) {
+    return pushStateToGas(effectiveUrl, state, baseLastUpdated);
+  }
+  const runner = window.google?.script?.run;
+  if (!runner) {
+    return effectiveUrl
+      ? pushStateToGas(effectiveUrl, state, baseLastUpdated)
+      : null;
+  }
+  try {
+    return await new Promise<GasSaveResponse | null>((resolve, reject) => {
+      runner
+        .withSuccessHandler((res) => {
+          const typed = (res as GasSaveResponse) ?? null;
+          if (typed && typed.ok === false) {
+            reject(new Error(typed.error || '雲端資料庫寫入失敗'));
+            return;
+          }
+          resolve(typed);
+        })
+        .withFailureHandler((err) => reject(err))
+        .apiSaveState(JSON.stringify(state), baseLastUpdated ?? '');
+    });
+  } catch (err) {
+    if (effectiveUrl) {
+      nativeGasUnavailable = true;
+      return pushStateToGas(effectiveUrl, state, baseLastUpdated);
     }
-    runner
-      .withSuccessHandler((res) => {
-        const typed = (res as GasSaveResponse) ?? null;
-        if (typed && typed.ok === false) {
-          reject(new Error(typed.error || '雲端資料庫寫入失敗'));
-          return;
-        }
-        resolve(typed);
-      })
-      .withFailureHandler((err) => reject(err))
-      .apiSaveState(JSON.stringify(state), baseLastUpdated ?? '');
-  });
+    throw err;
+  }
 }
 
 /**
- * 預留 Google Apps Script (GAS) Web App API 串接介面（供 GitHub Pages 外部跨站呼叫）
+ * Google Apps Script (GAS) Web App API 串接介面（credentials: 'omit' 避開多帳號 Cookie 403）
  */
 export async function fetchStateFromGas(
   gasUrl: string,
 ): Promise<TripState | null> {
   const url = gasUrl.trim();
   if (!url) throw new Error('尚未設定 GAS Web App URL');
-  const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}action=getState`);
+  const res = await fetch(
+    `${url}${url.includes('?') ? '&' : '?'}action=getState`,
+    {
+      method: 'GET',
+      credentials: 'omit',
+      redirect: 'follow',
+    },
+  );
   if (!res.ok) throw new Error(`GAS 讀取失敗 (${res.status})`);
   const data = (await res.json()) as {
     ok?: boolean;
@@ -326,6 +370,8 @@ export async function pushStateToGas(
   if (!url) return null;
   const res = await fetch(url, {
     method: 'POST',
+    credentials: 'omit',
+    redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({
       action: 'saveState',
@@ -350,10 +396,12 @@ export async function appendReimbursementToGas(
   gasUrl: string,
   entry: ReimbursementEntry,
 ): Promise<void> {
-  const url = gasUrl.trim();
+  const url = getEffectiveGasUrl(gasUrl);
   if (!url) return;
   await fetch(url, {
     method: 'POST',
+    credentials: 'omit',
+    redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ action: 'appendReimbursement', entry }),
   });
@@ -363,10 +411,12 @@ export async function appendMatchToGas(
   gasUrl: string,
   match: MatchRecord,
 ): Promise<void> {
-  const url = gasUrl.trim();
+  const url = getEffectiveGasUrl(gasUrl);
   if (!url) return;
   await fetch(url, {
     method: 'POST',
+    credentials: 'omit',
+    redirect: 'follow',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
     body: JSON.stringify({ action: 'appendMatch', match }),
   });
