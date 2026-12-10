@@ -113,6 +113,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     pendingApprovalCount,
     syncStatus,
     lastSyncedAt,
+    lastSyncError,
+    hasPendingChanges,
     isCloudSyncEnabled,
     refreshFromCloud,
     switchRole,
@@ -357,19 +359,25 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   syncStatus === 'syncing'
                     ? '雲端同步中…'
                     : syncStatus === 'error'
-                      ? '同步失敗，點擊重試'
-                      : lastSyncedAt
-                        ? `已同步（${new Date(lastSyncedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）`
-                        : '同步雲端資料'
+                      ? `同步失敗（${lastSyncError || '請點擊重試上傳'}）`
+                      : hasPendingChanges
+                        ? '尚有未上傳的編輯，點擊立即同步'
+                        : lastSyncedAt
+                          ? `已同步（${new Date(lastSyncedAt).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit' })}）`
+                          : '同步雲端資料'
                 }
-                aria-label="重新同步雲端資料"
+                aria-label={
+                  hasPendingChanges ? '重新上傳變更至雲端' : '重新同步雲端資料'
+                }
                 style={{
                   color:
                     syncStatus === 'error'
                       ? 'var(--apple-red-text)'
-                      : syncStatus === 'synced'
-                        ? 'var(--apple-green-text)'
-                        : undefined,
+                      : hasPendingChanges
+                        ? 'var(--apple-orange-text)'
+                        : syncStatus === 'synced'
+                          ? 'var(--apple-green-text)'
+                          : undefined,
                 }}
               >
                 <RefreshCw
@@ -893,21 +901,36 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 </div>
               </div>
 
-              {state.gasWebAppUrl && (
+              {lastSyncError && (
+                <div
+                  className="badge badge-red"
+                  style={{
+                    whiteSpace: 'normal',
+                    padding: '8px 10px',
+                    fontSize: 12,
+                  }}
+                >
+                  最近同步錯誤：{lastSyncError}
+                </div>
+              )}
+
+              {isCloudSyncEnabled && (
                 <div className="flex-row">
-                  <button
-                    type="button"
-                    className="btn-apple btn-secondary btn-sm"
-                    onClick={() =>
-                      void pullFromGas().catch((err) =>
-                        showToast(
-                          err instanceof Error ? err.message : '同步失敗',
-                        ),
-                      )
-                    }
-                  >
-                    從 GAS 拉取最新資料
-                  </button>
+                  {state.gasWebAppUrl && (
+                    <button
+                      type="button"
+                      className="btn-apple btn-secondary btn-sm"
+                      onClick={() =>
+                        void pullFromGas().catch((err) =>
+                          showToast(
+                            err instanceof Error ? err.message : '同步失敗',
+                          ),
+                        )
+                      }
+                    >
+                      從雲端拉取最新資料
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-apple btn-tinted btn-sm"
@@ -919,7 +942,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                       )
                     }
                   >
-                    推播目前資料至 GAS
+                    強制上傳目前資料至雲端
                   </button>
                 </div>
               )}

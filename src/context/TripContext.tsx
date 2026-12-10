@@ -14,6 +14,7 @@ import {
   loadLocalTripState,
   loadThemePreference,
   loadWhoAmI,
+  migrateTripState,
   pushStateToGas,
   pushStateToGasNative,
   saveLocalTripState,
@@ -60,6 +61,12 @@ import {
 } from '../utils/volleyballEngine';
 import { type SyncStatus, TripContext } from './useTrip';
 
+function formatSyncError(err: unknown): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'string' && err.trim()) return err.trim();
+  return '無法連線至雲端資料庫';
+}
+
 export function TripProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<TripState>(() => loadLocalTripState());
   const [activeTab, setActiveTab] = useState<AppTab>('itinerary');
@@ -76,44 +83,59 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
   const [whoAmIId, setWhoAmIState] = useState<string>(() => loadWhoAmI());
   const [role, setRole] = useState<UserRole>('user');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const inGasIframe = isRunningInGasIframe();
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() =>
-    isRunningInGasIframe() ? 'syncing' : 'idle',
+    inGasIframe || Boolean(state.gasWebAppUrl.trim()) ? 'syncing' : 'idle',
   );
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
+  const [hasPendingChanges, setHasPendingChanges] = useState(false);
 
   const isAdmin = role === 'admin';
   const canEditCarpool = role === 'driver' || role === 'admin';
   const canRecordMatches = role === 'recorder' || role === 'admin';
-  const inGasIframe = isRunningInGasIframe();
-  const isCloudSyncEnabled = inGasIframe || Boolean(state.gasWebAppUrl.trim());
+  const gasUrl = state.gasWebAppUrl.trim();
+  const isCloudSyncEnabled = inGasIframe || Boolean(gasUrl);
 
   const gasHydratedRef = useRef(false);
   const gasDirtyRef = useRef(false);
   const lastCloudUpdatedRef = useRef<string>(state.lastUpdated);
+  const latestStateRef = useRef<TripState>(state);
+
+  useEffect(() => {
+    latestStateRef.current = state;
+  }, [state]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     saveThemePreference(theme);
   }, [theme]);
 
-  // 若部署在 Google Apps Script 網頁應用程式內，啟動時自動從 Google Sheets 拉取最新狀態
+  // 啟動時自動從雲端資料庫拉取最新狀態（支援 GAS 內建模式與外部 GAS URL）
   useEffect(() => {
-    if (!inGasIframe) {
+    if (!inGasIframe && !gasUrl) {
       gasHydratedRef.current = true;
       return;
     }
     let cancelled = false;
-    void fetchStateFromGasNative()
+    const loader = inGasIframe
+      ? fetchStateFromGasNative()
+      : fetchStateFromGas(gasUrl);
+    void loader
       .then((cloud) => {
-        if (!cancelled && cloud) {
+        if (cancelled) return;
+        if (cloud && !gasDirtyRef.current) {
           lastCloudUpdatedRef.current = cloud.lastUpdated;
           setState(cloud);
           setLastSyncedAt(new Date().toISOString());
         }
-        if (!cancelled) setSyncStatus('synced');
+        setLastSyncError(null);
+        setSyncStatus('synced');
       })
-      .catch(() => {
-        if (!cancelled) setSyncStatus('error');
+      .catch((err) => {
+        if (cancelled) return;
+        setLastSyncError(formatSyncError(err));
+        setSyncStatus('error');
       })
       .finally(() => {
         if (!cancelled) gasHydratedRef.current = true;
@@ -121,33 +143,50 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [inGasIframe]);
+  }, [inGasIframe, gasUrl]);
 
   useEffect(() => {
     saveLocalTripState(state);
-    if (!inGasIframe || !gasHydratedRef.current || !gasDirtyRef.current) {
+    if (
+      (!inGasIframe && !gasUrl) ||
+      !gasHydratedRef.current ||
+      !gasDirtyRef.current
+    ) {
       return;
     }
+    const snapshot = state;
     const timer = window.setTimeout(() => {
       setSyncStatus('syncing');
-      void pushStateToGasNative(state, lastCloudUpdatedRef.current)
+      const pusher = inGasIframe
+        ? pushStateToGasNative(snapshot, lastCloudUpdatedRef.current)
+        : pushStateToGas(gasUrl, snapshot, lastCloudUpdatedRef.current);
+      void pusher
         .then((res) => {
-          gasDirtyRef.current = false;
+          const isStillLatest =
+            latestStateRef.current.lastUpdated === snapshot.lastUpdated;
+          if (isStillLatest) {
+            gasDirtyRef.current = false;
+            setHasPendingChanges(false);
+          }
           if (res?.savedAt) {
             lastCloudUpdatedRef.current = res.savedAt;
           }
-          if (res?.merged && res.state) {
-            setState(res.state);
+          if (res?.merged && res.state && isStillLatest) {
+            setState(migrateTripState(res.state));
           }
+          setLastSyncError(null);
           setLastSyncedAt(new Date().toISOString());
           setSyncStatus('synced');
         })
-        .catch(() => {
+        .catch((err) => {
+          const msg = formatSyncError(err);
+          setLastSyncError(msg);
           setSyncStatus('error');
+          setToastMessage(`無法同步：${msg}（點擊右上角可重試上傳）`);
         });
     }, 800);
     return () => window.clearTimeout(timer);
-  }, [inGasIframe, state]);
+  }, [gasUrl, inGasIframe, state]);
 
   const showToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -155,12 +194,13 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     if (!toastMessage) return;
-    const t = window.setTimeout(() => setToastMessage(null), 2800);
+    const t = window.setTimeout(() => setToastMessage(null), 3600);
     return () => window.clearTimeout(t);
   }, [toastMessage]);
 
   const mutate = useCallback((updater: (prev: TripState) => TripState) => {
     gasDirtyRef.current = true;
+    setHasPendingChanges(true);
     setState((prev) => {
       const next = updater(prev);
       return {
@@ -2248,12 +2288,20 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
     setSyncStatus('syncing');
     try {
       const cloud = await fetchStateFromGas(state.gasWebAppUrl);
-      lastCloudUpdatedRef.current = cloud.lastUpdated;
-      setState(cloud);
-      setLastSyncedAt(new Date().toISOString());
+      if (cloud) {
+        lastCloudUpdatedRef.current = cloud.lastUpdated;
+        gasDirtyRef.current = false;
+        setHasPendingChanges(false);
+        setState(cloud);
+        setLastSyncedAt(new Date().toISOString());
+        showToast('已從雲端資料庫同步最新資料');
+      } else {
+        showToast('雲端資料庫目前尚無資料，保留本機資料');
+      }
+      setLastSyncError(null);
       setSyncStatus('synced');
-      showToast('已從 Google Sheets 同步最新資料');
     } catch (err) {
+      setLastSyncError(formatSyncError(err));
       setSyncStatus('error');
       throw err;
     }
@@ -2261,48 +2309,104 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
 
   const pushToGasNow = useCallback(async () => {
     setSyncStatus('syncing');
+    const snapshot = latestStateRef.current;
     try {
-      const res = await pushStateToGas(
-        state.gasWebAppUrl,
-        state,
-        lastCloudUpdatedRef.current,
-      );
-      if (res?.savedAt) lastCloudUpdatedRef.current = res.savedAt;
-      if (res?.merged && res.state) {
-        setState(res.state);
+      const res = inGasIframe
+        ? await pushStateToGasNative(snapshot, lastCloudUpdatedRef.current)
+        : await pushStateToGas(
+            snapshot.gasWebAppUrl,
+            snapshot,
+            lastCloudUpdatedRef.current,
+          );
+      const isStillLatest =
+        latestStateRef.current.lastUpdated === snapshot.lastUpdated;
+      if (isStillLatest) {
+        gasDirtyRef.current = false;
+        setHasPendingChanges(false);
       }
+      if (res?.savedAt) lastCloudUpdatedRef.current = res.savedAt;
+      if (res?.merged && res.state && isStillLatest) {
+        setState(migrateTripState(res.state));
+      }
+      setLastSyncError(null);
       setLastSyncedAt(new Date().toISOString());
       setSyncStatus('synced');
       showToast(
         res?.merged
-          ? '已自動合併最新協作資料並同步至 Google Sheets'
-          : '已將完整狀態推播至 Google Sheets',
+          ? '已自動合併最新協作資料並同步至雲端'
+          : '已將最新資料同步至雲端資料庫',
       );
     } catch (err) {
+      setLastSyncError(formatSyncError(err));
       setSyncStatus('error');
       throw err;
     }
-  }, [showToast, state]);
+  }, [inGasIframe, showToast]);
 
   const refreshFromCloud = useCallback(async () => {
-    if (!inGasIframe && !state.gasWebAppUrl.trim()) return;
+    const currentUrl = latestStateRef.current.gasWebAppUrl.trim();
+    if (!inGasIframe && !currentUrl) return;
     setSyncStatus('syncing');
+
+    // 若本機尚有未成功上傳的變更，點擊同步優先重試上傳，避免覆蓋剛編輯好的資料
+    if (gasDirtyRef.current) {
+      const snapshot = latestStateRef.current;
+      try {
+        const res = inGasIframe
+          ? await pushStateToGasNative(snapshot, lastCloudUpdatedRef.current)
+          : await pushStateToGas(
+              currentUrl,
+              snapshot,
+              lastCloudUpdatedRef.current,
+            );
+        const isStillLatest =
+          latestStateRef.current.lastUpdated === snapshot.lastUpdated;
+        if (isStillLatest) {
+          gasDirtyRef.current = false;
+          setHasPendingChanges(false);
+        }
+        if (res?.savedAt) lastCloudUpdatedRef.current = res.savedAt;
+        if (res?.merged && res.state && isStillLatest) {
+          setState(migrateTripState(res.state));
+        }
+        setLastSyncError(null);
+        setLastSyncedAt(new Date().toISOString());
+        setSyncStatus('synced');
+        showToast(
+          res?.merged
+            ? '已合併最新協作資料並上傳至雲端'
+            : '已成功將您的編輯同步至雲端',
+        );
+      } catch (err) {
+        const msg = formatSyncError(err);
+        setLastSyncError(msg);
+        setSyncStatus('error');
+        showToast(`上傳同步失敗：${msg}`);
+      }
+      return;
+    }
+
     try {
       const cloud = inGasIframe
         ? await fetchStateFromGasNative()
-        : await fetchStateFromGas(state.gasWebAppUrl);
+        : await fetchStateFromGas(currentUrl);
       if (cloud) {
         lastCloudUpdatedRef.current = cloud.lastUpdated;
         setState(cloud);
         setLastSyncedAt(new Date().toISOString());
         showToast('已重新拉取雲端最新資料');
+      } else {
+        showToast('雲端目前為初始狀態');
       }
+      setLastSyncError(null);
       setSyncStatus('synced');
-    } catch {
+    } catch (err) {
+      const msg = formatSyncError(err);
+      setLastSyncError(msg);
       setSyncStatus('error');
-      showToast('雲端同步失敗，請稍後再試');
+      showToast(`雲端同步失敗：${msg}`);
     }
-  }, [inGasIframe, showToast, state.gasWebAppUrl]);
+  }, [inGasIframe, showToast]);
 
   const importStateJson = useCallback(
     (jsonText: string) => {
@@ -2362,6 +2466,8 @@ export function TripProvider({ children }: { children: React.ReactNode }) {
         switchRole,
         syncStatus,
         lastSyncedAt,
+        lastSyncError,
+        hasPendingChanges,
         isCloudSyncEnabled,
         refreshFromCloud,
         toastMessage,

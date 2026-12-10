@@ -213,6 +213,9 @@ export interface GasSaveResponse {
   ok?: boolean;
   savedAt?: string;
   merged?: boolean;
+  backend?: string;
+  warning?: string;
+  error?: string;
   state?: TripState | null;
 }
 
@@ -279,7 +282,14 @@ export function pushStateToGasNative(
       return;
     }
     runner
-      .withSuccessHandler((res) => resolve((res as GasSaveResponse) ?? null))
+      .withSuccessHandler((res) => {
+        const typed = (res as GasSaveResponse) ?? null;
+        if (typed && typed.ok === false) {
+          reject(new Error(typed.error || '雲端資料庫寫入失敗'));
+          return;
+        }
+        resolve(typed);
+      })
       .withFailureHandler((err) => reject(err))
       .apiSaveState(JSON.stringify(state), baseLastUpdated ?? '');
   });
@@ -288,19 +298,22 @@ export function pushStateToGasNative(
 /**
  * 預留 Google Apps Script (GAS) Web App API 串接介面（供 GitHub Pages 外部跨站呼叫）
  */
-export async function fetchStateFromGas(gasUrl: string): Promise<TripState> {
+export async function fetchStateFromGas(
+  gasUrl: string,
+): Promise<TripState | null> {
   const url = gasUrl.trim();
   if (!url) throw new Error('尚未設定 GAS Web App URL');
   const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}action=getState`);
   if (!res.ok) throw new Error(`GAS 讀取失敗 (${res.status})`);
   const data = (await res.json()) as {
     ok?: boolean;
-    state?: Partial<TripState>;
+    state?: Partial<TripState> | null;
     error?: string;
   };
-  if (!data.ok || !data.state) {
+  if (!data.ok) {
     throw new Error(data.error ?? 'GAS 回傳格式不符');
   }
+  if (!data.state) return null;
   return migrateTripState(data.state);
 }
 
@@ -321,11 +334,16 @@ export async function pushStateToGas(
     }),
   });
   if (!res.ok) throw new Error(`GAS 寫入失敗 (${res.status})`);
+  let data: GasSaveResponse | null = null;
   try {
-    return (await res.json()) as GasSaveResponse;
+    data = (await res.json()) as GasSaveResponse;
   } catch {
     return null;
   }
+  if (data && data.ok === false) {
+    throw new Error(data.error || 'GAS 資料庫寫入失敗');
+  }
+  return data;
 }
 
 export async function appendReimbursementToGas(

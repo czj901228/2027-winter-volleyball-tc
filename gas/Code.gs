@@ -1,20 +1,33 @@
 /**
  * 2027 冬季台中排球包棟之旅 (v2) — Google Apps Script 前後端一體化後端
  * 支援：
- *  1. 直接作為 GAS Web App 服務單檔前端 Index.html（透過 google.script.run 自動同步 Google Sheets）
+ *  1. 直接作為 GAS Web App 服務單檔前端 Index.html（透過 google.script.run 自動同步雲端資料庫）
  *  2. 同時保留外部 REST API (doGet?action=getState / doPost) 供 GitHub Pages 雙向同步
- *  3. 自動將 JSON 狀態分塊寫入 TripStateV2（突破單格 50,000 字元上限），並同步寫出易讀的報帳與賽事紀錄分頁
+ *  3. 自動偵測並建置 Google Sheets 資料庫（支援容器綁定試算表、獨立腳本自動建立試算表，並內建 PropertiesService 備援儲存）
+ *  4. 自動將 JSON 狀態分塊以純文字格式寫入 TripStateV2（突破單格 50,000 字元上限，並避免公式誤判），同步輸出易讀報帳與賽事分頁
  */
 const SHEET_STATE = 'TripStateV2';
 const SHEET_REIMBURSEMENTS = '團隊報帳明細';
 const SHEET_MATCHES = '排球賽事紀錄';
 const CHUNK_SIZE = 45000;
 
+const SPREADSHEET_ID_PROP = 'TRIP_DB_SPREADSHEET_ID';
+const PROP_CHUNK_COUNT = 'TRIP_STATE_CHUNK_COUNT';
+const PROP_CHUNK_PREFIX = 'TRIP_STATE_CHUNK_';
+const PROP_CHUNK_SIZE = 2500;
+
 function doGet(e) {
   const action = e && e.parameter && e.parameter.action;
+  if (action === 'ping') {
+    return jsonOut_(apiGetDiagnostics());
+  }
   if (action === 'getState') {
-    const raw = readChunkedState_();
-    return jsonOut_({ ok: true, state: raw ? JSON.parse(raw) : null });
+    try {
+      const raw = readStateRaw_();
+      return jsonOut_({ ok: true, state: raw ? JSON.parse(raw) : null });
+    } catch (err) {
+      return jsonOut_({ ok: false, error: String(err) });
+    }
   }
 
   return HtmlService.createHtmlOutputFromFile('Index')
@@ -51,10 +64,38 @@ function doPost(e) {
 }
 
 /**
+ * 供前端或管理員確認雲端資料庫狀態
+ */
+function apiGetDiagnostics() {
+  const info = { ok: true, backend: 'none', hasState: false, spreadsheetUrl: '' };
+  try {
+    const ss = getSpreadsheet_();
+    if (ss) {
+      info.backend = 'sheets';
+      info.spreadsheetUrl = ss.getUrl();
+    }
+  } catch (err) {
+    info.sheetsError = String(err);
+    info.backend = 'properties';
+  }
+  try {
+    const raw = readStateRaw_();
+    info.hasState = Boolean(raw);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      info.lastUpdated = parsed.lastUpdated || '';
+    }
+  } catch (err) {
+    info.readError = String(err);
+  }
+  return info;
+}
+
+/**
  * 供前端 google.script.run.apiGetState() 呼叫
  */
 function apiGetState() {
-  return readChunkedState_();
+  return readStateRaw_();
 }
 
 /**
@@ -63,11 +104,16 @@ function apiGetState() {
  */
 function apiSaveState(stateJson, baseLastUpdated) {
   const lock = LockService.getScriptLock();
-  lock.waitLock(15000);
+  try {
+    lock.waitLock(15000);
+  } catch (_lockErr) {
+    return { ok: false, error: '多人同時寫入中，請稍候幾秒再試' };
+  }
+
   try {
     let incoming = JSON.parse(stateJson);
     let merged = false;
-    const existingRaw = readChunkedState_();
+    const existingRaw = readStateRaw_();
     if (existingRaw) {
       try {
         const existing = JSON.parse(existingRaw);
@@ -87,13 +133,26 @@ function apiSaveState(stateJson, baseLastUpdated) {
     const savedAt = new Date().toISOString();
     incoming.lastUpdated = savedAt;
     const finalJson = JSON.stringify(incoming);
-    writeChunkedState_(finalJson);
-    syncReadableSheets_(incoming);
+    const writeInfo = writeStateRaw_(finalJson);
+    if (writeInfo.backend === 'sheets') {
+      try {
+        syncReadableSheets_(incoming);
+      } catch (_syncErr) {
+        // 易讀分頁同步失敗不應中斷主狀態儲存
+      }
+    }
     return {
       ok: true,
       savedAt: savedAt,
       merged: merged,
+      backend: writeInfo.backend,
+      warning: writeInfo.warning || '',
       state: merged ? incoming : null,
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      error: String(err),
     };
   } finally {
     lock.releaseLock();
@@ -181,7 +240,52 @@ function mergeCollaborativeState_(cloud, incoming) {
   return merged;
 }
 
-function readChunkedState_() {
+/**
+ * 取得或自動建置雲端資料庫試算表：
+ *  1. 優先使用容器綁定試算表（SpreadsheetApp.getActiveSpreadsheet）
+ *  2. 若為獨立 Apps Script，讀取 ScriptProperties 中記錄的試算表 ID
+ *  3. 若尚未建立，自動建立「2027 冬季台中排球包棟之旅 — 雲端資料庫」試算表並記錄 ID
+ */
+function getSpreadsheet_() {
+  const active = SpreadsheetApp.getActiveSpreadsheet();
+  if (active) return active;
+
+  const props = PropertiesService.getScriptProperties();
+  const savedId = props.getProperty(SPREADSHEET_ID_PROP);
+  if (savedId) {
+    try {
+      return SpreadsheetApp.openById(savedId);
+    } catch (_openErr) {
+      // 若原試算表已刪除或無法開啟，重新建立
+    }
+  }
+
+  const created = SpreadsheetApp.create('2027 冬季台中排球包棟之旅 — 雲端資料庫');
+  props.setProperty(SPREADSHEET_ID_PROP, created.getId());
+  return created;
+}
+
+function readStateRaw_() {
+  try {
+    const fromSheet = readChunkedSheetState_();
+    if (fromSheet) return fromSheet;
+  } catch (_sheetErr) {
+    // 試算表不可用時改讀 PropertiesService 備援
+  }
+  return readPropertiesState_();
+}
+
+function writeStateRaw_(str) {
+  try {
+    writeChunkedSheetState_(str);
+    return { backend: 'sheets' };
+  } catch (sheetErr) {
+    writePropertiesState_(str);
+    return { backend: 'properties', warning: String(sheetErr) };
+  }
+}
+
+function readChunkedSheetState_() {
   const sheet = getOrCreateSheet_(SHEET_STATE);
   const lastRow = sheet.getLastRow();
   if (lastRow < 1) return '';
@@ -189,7 +293,7 @@ function readChunkedState_() {
   return values.map(function (r) { return String(r[0] || ''); }).join('');
 }
 
-function writeChunkedState_(str) {
+function writeChunkedSheetState_(str) {
   const sheet = getOrCreateSheet_(SHEET_STATE);
   const chunks = [];
   for (let i = 0; i < str.length; i += CHUNK_SIZE) {
@@ -197,9 +301,39 @@ function writeChunkedState_(str) {
   }
   sheet.clearContents();
   if (chunks.length > 0) {
-    sheet.getRange(1, 1, chunks.length, 1).setValues(chunks);
+    const range = sheet.getRange(1, 1, chunks.length, 1);
+    range.setNumberFormat('@');
+    range.setValues(chunks);
   }
   sheet.getRange(1, 2).setValue('最後同步：' + new Date().toLocaleString('zh-TW'));
+}
+
+function readPropertiesState_() {
+  const props = PropertiesService.getScriptProperties();
+  const count = Number(props.getProperty(PROP_CHUNK_COUNT) || '0');
+  if (!count || count < 1) return '';
+  const all = props.getProperties();
+  const parts = [];
+  for (let i = 0; i < count; i++) {
+    parts.push(all[PROP_CHUNK_PREFIX + i] || '');
+  }
+  return parts.join('');
+}
+
+function writePropertiesState_(str) {
+  const props = PropertiesService.getScriptProperties();
+  const prevCount = Number(props.getProperty(PROP_CHUNK_COUNT) || '0');
+  const payload = {};
+  let idx = 0;
+  for (let i = 0; i < str.length; i += PROP_CHUNK_SIZE) {
+    payload[PROP_CHUNK_PREFIX + idx] = str.slice(i, i + PROP_CHUNK_SIZE);
+    idx++;
+  }
+  payload[PROP_CHUNK_COUNT] = String(idx);
+  props.setProperties(payload, false);
+  for (let j = idx; j < prevCount; j++) {
+    props.deleteProperty(PROP_CHUNK_PREFIX + j);
+  }
 }
 
 /**
@@ -292,7 +426,7 @@ function appendSingleMatch_(m) {
 }
 
 function getOrCreateSheet_(name) {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  const ss = getSpreadsheet_();
   return ss.getSheetByName(name) || ss.insertSheet(name);
 }
 

@@ -58,6 +58,8 @@ export interface TripContextValue {
   // Cloud sync status
   syncStatus: SyncStatus;
   lastSyncedAt: string | null;
+  lastSyncError: string | null;
+  hasPendingChanges: boolean;
   isCloudSyncEnabled: boolean;
   refreshFromCloud: () => Promise<void>;
 
